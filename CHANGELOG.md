@@ -11,6 +11,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-26
+
 ### Added
 
 - **`OP_CREDENTIALS_CACHE_FILE` sets where `onepassword_cached` keeps its cache.** Until now only the
@@ -23,6 +25,8 @@ uses [Semantic Versioning](https://semver.org/).
 - **A refused URL's message says "unparsable URL refused".** `InvalidUrlError` from
   `module_utils/transport.py` spelt the first word with an extra "e"; only the spelling of the
   message changes.
+- The collection's home is now <https://github.com/code-is-magic/ansible-collection-common>. The old address redirects.
+- CI tests ansible-core 2.21 only, no longer 2.19 and 2.20 too. `requires_ansible` is unchanged.
 
 ## [1.1.2] — 2026-12-24
 
