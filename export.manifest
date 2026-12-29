@@ -1,5 +1,4 @@
-# export.manifest — every path in this repository, one per line (the disclosure gate's manifest
-# step compares it against the tree at the scanned commit and against every path in the history).
+# export.manifest — current tracked paths in this repository, one per line.
 .ansible-lint
 .claude/settings.json
 .claude/skills/template-clean/SKILL.md
@@ -23,7 +22,7 @@
 .github/rulesets/release-tag-creation.json
 .github/rulesets/tags.json
 .github/workflows/ansible-disclose.yml
-.github/workflows/ansible-release.yml
+.github/workflows/ansible-publish.yml
 .github/workflows/ansible.yml
 .github/workflows/core.yml
 .github/workflows/runner-guards.yml
@@ -52,6 +51,7 @@ data/PURPOSE.md
 deps-baseline.json
 devkit.toml
 docs/PURPOSE.md
+docs/template/README.md
 docs/template/ansible.md
 docs/template/core.md
 docs/template/lifecycles.md
@@ -60,6 +60,8 @@ galaxy.yml
 logs/PURPOSE.md
 make/PURPOSE.md
 make/bridge.mk
+make/core.mk
+make/prek_lint.py
 meta/PURPOSE.md
 meta/runtime.yml
 plugins/PURPOSE.md
@@ -227,5 +229,7 @@ tests/unit/roles/test_op_argv_exposure.py
 tests/unit/roles/test_read_classification.py
 tools/PURPOSE.md
 tools/dev.py
+tools/stage_collections.py
+tools/test_stage_collections.py
 typos.base.toml
 zizmor.yml

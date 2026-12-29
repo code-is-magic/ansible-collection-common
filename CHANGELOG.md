@@ -11,7 +11,7 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.2.0] — 2026-12-26
+## [1.2.0] — 2026-12-29
 
 ### Added
 
