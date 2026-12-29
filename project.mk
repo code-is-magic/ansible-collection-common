@@ -20,3 +20,22 @@ endif
 # This collection keeps galaxy.yml, roles/ and plugins/ at the repo's root (its ansible-devkit
 # layout), so the ansible stack's targets (ansible/stack.mk) check and build the root.
 ANSIBLE_COLLECTION := .
+
+ifeq ($(IN_DEVCONTAINER),1)
+# https://github.com/code-is-magic/ansible-collection-common/issues/43
+# https://github.com/Richard-Lynch/template-core/issues/542
+# Stay outside the checkout, or ansible-test sees its parent Git index and
+# skips the copied tests. A devcontainer belongs to exactly one checkout.
+export ANSIBLE_WORKSPACE := $(HOME)/.cache/ansible-common-check
+export ANSIBLE_COLLECTIONS_PATH := $(ANSIBLE_WORKSPACE)
+export ANSIBLE_COLLECTIONS_SCAN_SYS_PATH := false
+
+.PHONY: ansible-stage ansible-stage-test
+ansible-stage-test: ## Test archive verification and workspace isolation.
+	$(ANSIBLE_UV) run python ../tools/test_stage_collections.py
+
+ansible-stage: ansible-stage-test ## Verify pinned sources and install the test dependencies without Galaxy.
+	$(ANSIBLE_UV) run python ../tools/stage_collections.py
+
+ansible-lint ansible-sanity ansible-test ansible-build: ansible-stage
+endif

@@ -106,6 +106,13 @@ make ansible-sanity ansible-test    # ansible-test on its own
 make ansible-build                  # the tarball a release publishes: tracked files only, into ansible/dist
 ```
 
+During the [Galaxy outage](https://github.com/code-is-magic/ansible-collection-common/issues/43),
+these targets stage test dependencies once per invocation. They need public GitHub
+access. The [source pins](tools/stage_collections.py) cover both `community.general`
+and its inventory filter. Verify each Git commit and source archive digest independently
+before changing a pin. If the bytes change or a dependency is missing, the check fails.
+The collection keeps its published dependency ranges in `galaxy.yml`.
+
 Each role's `meta/argument_specs.py` is the source of its `argument_specs.yml`
 and generated `defaults/`; edit the Python, then regenerate with
 `argspec x generate <role>` from
