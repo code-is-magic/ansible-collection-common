@@ -12,20 +12,50 @@ estate-specific comes from the caller's inventory.
 
 ## Install
 
+Use ansible-core 2.19 or newer. In the estate, select the approved OpenArtifact
+Galaxy v3 group as the only server. Use read-only access and keep credentials
+out of the project. Run this command once the release is available there.
+
 ```sh
-ansible-galaxy collection install richard_lynch.common
+ansible-galaxy collection install richard_lynch.common:1.2.1
 ```
 
-or pin it in `requirements.yml`:
+To pin the collection in `requirements.yml`, use
 
 ```yaml
 collections:
   - name: richard_lynch.common
-    version: "1.0.0"
+    version: "1.2.1"
 ```
 
-Requires ansible-core 2.19 or newer. `community.general` is declared as a
-dependency and installed with it.
+To use public Ansible Galaxy instead, choose it explicitly as the only server.
+Check that the version and all dependencies are available before running the
+same command. Publication to Galaxy can lag behind an internal release.
+Stop on a checksum mismatch.
+
+### Recover from GitHub Releases
+
+From the GitHub release tagged `v1.2.1`, download `richard_lynch-common-1.2.1.tar.gz`
+and `SHA256SUMS` into an empty directory. Use the collection asset, never a source
+archive. Compare the SHA-256 with your independently reviewed release pin.
+The checksum file alone only checks the download.
+
+For a complete offline install, put these dependency archives in the same directory.
+Obtain the original packages from a trusted snapshot and verify every digest against
+`ansible/collections.lock.json` from the reviewed release commit. The lock records
+the versions used for testing. Other versions allowed by `galaxy.yml` may also work.
+With an empty collection path, run
+
+```sh
+sha256sum --check --strict SHA256SUMS &&
+ansible-galaxy collection install --offline -p ./collections \
+  ./richard_lynch-common-1.2.1.tar.gz \
+  ./community-general-13.5.2.tar.gz \
+  ./community-library_inventory_filtering_v1-1.1.5.tar.gz &&
+ansible-galaxy collection list -p ./collections
+```
+
+Check every installed name and version before using `./collections`.
 
 ## Contents
 
@@ -106,19 +136,28 @@ make ansible-sanity ansible-test    # ansible-test on its own
 make ansible-build                  # the tarball a release publishes: tracked files only, into ansible/dist
 ```
 
-During the [Galaxy outage](https://github.com/code-is-magic/ansible-collection-common/issues/43),
-these targets stage test dependencies once per invocation. They need public GitHub
-access. The [source pins](tools/stage_collections.py) cover both `community.general`
-and its inventory filter. Verify each Git commit and source archive digest independently
-before changing a pin. If the bytes change or a dependency is missing, the check fails.
-The collection keeps its published dependency ranges in `galaxy.yml`.
-
 Each role's `meta/argument_specs.py` is the source of its `argument_specs.yml`
 and generated `defaults/`; edit the Python, then regenerate with
 `argspec x generate <role>` from
 [ansible-devkit](https://github.com/Richard-Lynch/ansible-devkit). Molecule
 scenarios live under `roles/<role>/molecule/default` and run with
 `molecule test` from the role directory.
+
+On a trusted checkout, `make check` uses OpenArtifact by default. The host
+verifies original dependency archives against `ansible/collections.lock.json`
+before the devcontainer installs them offline. Set `OPENARTIFACT_READ_VAULT` and
+`OPENARTIFACT_READ_ITEM` to the approved 1Password vault and item title. Never supply registry credentials to a pull request.
+CI uses a separate reader on the default branch for same-repository changes.
+After changing locked versions, a writer runs `make ansible-refresh PR=123`
+with the open PR number and reruns the check. See the
+[shared reader instructions](docs/template/ansible.md#a-shared-private-reader).
+
+To recover from a registry outage, put only the dependency archives listed
+above in `logs/registry-github/` and run `ANSIBLE_LOCK_SOURCE=github make check`.
+This verifies local files and makes no GitHub download. To verify the same
+locked versions and digests from public Galaxy instead, run `ANSIBLE_LOCK_SOURCE=galaxy make check`.
+Neither path is selected automatically. Return to the default with `make check`
+after unsetting `ANSIBLE_LOCK_SOURCE`.
 
 ## Licence
 
