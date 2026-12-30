@@ -239,7 +239,5 @@ tests/unit/roles/test_read_classification.py
 tools/PURPOSE.md
 tools/dev.py
 tools/editor.py
-tools/stage_collections.py
-tools/test_stage_collections.py
 typos.base.toml
 zizmor.yml
