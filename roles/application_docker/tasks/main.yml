@@ -126,6 +126,16 @@
     - application_docker_service is failed
     - not (application_docker_fresh_preview and (application_docker_service.msg | default('')) is search('(?i)could not find the requested service'))
 
+- name: Say what the preview of a host without Docker could not check
+  # Not a success to lean on: the tasks above counted as done without an answer from apt or systemd.
+  ansible.builtin.debug:
+    msg:
+      - "PREVIEW ONLY, NOT CHECKED: Docker's repository is not added in a preview, so apt was never asked"
+      - "whether these packages exist at these versions: {{ application_docker_packages | join(' ') }} docker-compose-plugin."
+      - "daemon.json and the systemd drop-in are not rendered either: their directories come with the install."
+      - "A real run adds the repository and fails if a package or a pin is not served."
+  when: application_docker_fresh_preview
+
 - name: Ensure the Docker configuration directory exists
   ansible.builtin.file:
     path: /etc/docker
