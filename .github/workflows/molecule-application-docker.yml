@@ -47,11 +47,19 @@ jobs:
             --tmpfs /run --tmpfs /run/lock -v /var/lib/docker \
             -v "$GITHUB_WORKSPACE:/work/ansible_collections/richard_lynch/common" \
             -e MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes application-docker-guest
-          state=$(docker exec guest systemctl is-system-running --wait || true)
+          # systemd needs a moment before it answers at all, and then until it has started its units.
+          state=
+          for _ in $(seq 1 60); do
+            state=$(docker exec guest systemctl is-system-running 2>/dev/null || true)
+            case "$state" in
+              running|degraded) break ;;
+            esac
+            sleep 2
+          done
           case "$state" in
             running) ;;
             degraded) docker exec guest systemctl --failed --no-pager ;;
-            *) echo "Unexpected systemd state: $state" >&2; exit 1 ;;
+            *) echo "Unexpected systemd state: $state" >&2; docker logs guest >&2 || true; exit 1 ;;
           esac
           docker cp "$(command -v uv)" guest:/usr/local/bin/uv
           docker cp "$(command -v uvx)" guest:/usr/local/bin/uvx
