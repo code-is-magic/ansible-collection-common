@@ -44,8 +44,11 @@ jobs:
         run: |
           set -euo pipefail
           docker build --build-arg BASE="$BASE" -t application-docker-guest roles/application_docker/molecule/default
+          # Docker in a container cannot put its layers, or containerd its temporary mounts, on the
+          # container's own overlay filesystem: each gets a volume or a tmpfs.
           docker run -d --name guest --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-            --tmpfs /run --tmpfs /run/lock -v /var/lib/docker \
+            --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec,mode=1777 \
+            -v /var/lib/docker -v /var/lib/containerd \
             -v "$GITHUB_WORKSPACE:/work/ansible_collections/richard_lynch/common" \
             -e MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes application-docker-guest
           # systemd needs a moment before it answers at all, and then until it has started its units.
