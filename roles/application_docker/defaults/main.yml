@@ -35,12 +35,12 @@ application_docker_version_ubuntu: "5:29.7.2-1~ubuntu.24.04~noble"
 
 application_docker_pin: true
 
-# The host's distribution, from its gathered facts. `ansible_distribution` is read only when no
-# facts were gathered (a caller that sets it by hand): ansible-core stops injecting facts as
-# top-level variables in 2.24, and an empty answer here would choose the Debian pins on Ubuntu.
+# The host's distribution. `ansible_distribution` decides, as it always has, so that a caller who
+# sets it keeps the pins they had. Without it (ansible-core stops injecting facts as top-level
+# variables in 2.24) the gathered fact is read: an empty answer here would choose the Debian pins
+# on Ubuntu.
 application_docker_distribution: >-
-  {{ ansible_facts['distribution'] if 'distribution' in (ansible_facts | default({}))
-     else (ansible_distribution | default('')) }}
+  {{ ansible_distribution | default(ansible_facts['distribution'] | default('')) }}
 
 # Resolved from the host's own distro. A Debian version string has no candidate on Ubuntu and
 # vice versa, so picking the wrong one does not install the wrong Docker — it fails the play,

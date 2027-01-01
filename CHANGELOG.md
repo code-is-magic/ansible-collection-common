@@ -31,7 +31,13 @@ uses [Semantic Versioning](https://semver.org/).
   the old role installed sees no change and no restart of Docker. The one exception is a host
   without `python3-requests`: it gets that package, and nothing else changes. The pins are
   unchanged. The workflow proves both cases against the 1.2.1 role on both distributions.
-- The role gets through `--check` on a host where nothing is installed yet.
+- The role gets through `--check` on a host where nothing is installed yet. Only there, and only
+  for what a preview cannot know (the repository module's library, the packages of a repository
+  that is not added yet, the service), a task counts as done; any other error fails the preview.
+- On a host without Docker the role refreshes the package lists first, in a preview too: a new
+  machine with none could install nothing. A host that has Docker is not refreshed, as before.
+- The pins are chosen from `ansible_distribution` as before, and from the gathered fact when
+  ansible-core no longer injects that variable (2.24).
 - Variables of `geerlingguy.docker` (`docker_users`, `docker_daemon_options`, `docker_add_repo` and
   the others) are no longer read. Daemon settings go in `application_docker_daemon_config`.
 
