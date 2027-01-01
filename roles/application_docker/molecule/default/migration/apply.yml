@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This checkout's role, on the machine seed.yml left. The workflow reads the recap: nothing may
+# have changed, and Docker must still be the process it was.
+---
+- name: Apply — this role on a machine the old one installed
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  pre_tasks:
+    - name: Look for the throwaway machine's marker
+      ansible.builtin.stat:
+        path: /etc/molecule-application-docker-throwaway
+      register: _throwaway_marker
+
+    - name: Refuse a machine that is not a throwaway
+      ansible.builtin.assert:
+        that: _throwaway_marker.stat.exists
+        fail_msg: This playbook installs Docker on the machine it runs on; it is for the workflow's container.
+  roles:
+    - role: application_docker

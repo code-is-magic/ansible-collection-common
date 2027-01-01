@@ -46,11 +46,15 @@ releases are Debian bookworm and Ubuntu noble. Variables belonging to the former
 the role's own package-pin expression for Debian, Ubuntu and pin-off. It does
 not install Docker.
 
-With `MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes` the same scenario also has an
+With `MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes`, on a machine that carries the file
+`/etc/molecule-application-docker-throwaway`, the same scenario also has an
 install tier: it **installs Docker on the machine molecule runs on**, runs the
 role a second time, which must change nothing, and then checks the pins, the
 Compose plugin, `import requests`, the daemon's settings and a container that
 runs. The workflow `molecule-application-docker` runs it in a throwaway
 container (`molecule/default/Dockerfile`) on Ubuntu 24.04 and Debian 12, after
 `molecule check` has previewed the role on the machine that has nothing yet.
-Never set the variable on a machine you keep.
+Never set the variable on a machine you keep; without the file the scenario
+refuses it. A third job seeds a machine with the role as it was in 1.2.1 and
+`geerlingguy.docker` 7.9.0, then runs this role: nothing may change and Docker
+must not restart.

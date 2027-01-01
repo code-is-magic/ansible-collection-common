@@ -88,3 +88,82 @@ jobs:
       - name: Show Docker logs on failure
         if: failure()
         run: docker exec guest journalctl -u docker --no-pager -n 80 || true
+  migrate:
+    # The promise to callers of 1.2.1: on a machine that the old role installed, with
+    # geerlingguy.docker 7.9.0, this role changes nothing and does not restart Docker.
+    name: molecule migrate (${{ matrix.base }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ["ubuntu:24.04", "debian:12"]
+    env:
+      ROLE_DIR: /work/ansible_collections/richard_lynch/common/roles/application_docker
+    steps:
+      - name: Refuse outside repositories
+        if: >-
+          github.event.repository.fork || github.event.repository.default_branch != 'main' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+        run: echo 'Expected main or a same-repository PR' >&2; exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The collection as released in 1.2.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 7d135a70a4d537999757472d960de1b05f63c4ba # v1.2.1
+          path: .old-release
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Build and start the throwaway machine
+        env:
+          BASE: ${{ matrix.base }}
+        run: |
+          set -euo pipefail
+          docker build --build-arg BASE="$BASE" -t application-docker-guest roles/application_docker/molecule/default
+          docker run -d --name guest --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec,mode=1777 \
+            -v /var/lib/docker -v /var/lib/containerd \
+            -v "$GITHUB_WORKSPACE:/work/ansible_collections/richard_lynch/common" \
+            application-docker-guest
+          state=
+          for _ in $(seq 1 60); do
+            state=$(docker exec guest systemctl is-system-running 2>/dev/null || true)
+            case "$state" in
+              running|degraded) break ;;
+            esac
+            sleep 2
+          done
+          case "$state" in
+            running) ;;
+            degraded) docker exec guest systemctl --failed --no-pager ;;
+            *) echo "Unexpected systemd state: $state" >&2; docker logs guest >&2 || true; exit 1 ;;
+          esac
+          docker cp "$(command -v uv)" guest:/usr/local/bin/uv
+          docker cp "$(command -v uvx)" guest:/usr/local/bin/uvx
+      - name: Seed with the old roles
+        run: |
+          set -euo pipefail
+          docker exec guest uvx --from 'ansible-core==2.21.7' ansible-galaxy role install geerlingguy.docker,7.9.0 -p /opt/galaxy-roles
+          docker exec -w "$ROLE_DIR/molecule/default/migration" \
+            -e ANSIBLE_ROLES_PATH=/work/ansible_collections/richard_lynch/common/.old-release/roles:/opt/galaxy-roles \
+            guest uvx --from 'ansible-core==2.21.7' ansible-playbook -i localhost, seed.yml
+      - name: This role must change nothing
+        run: |
+          set -euo pipefail
+          before=$(docker exec guest systemctl show docker -p MainPID -p ActiveEnterTimestampMonotonic)
+          docker exec -w "$ROLE_DIR/molecule/default/migration" \
+            -e ANSIBLE_ROLES_PATH=/work/ansible_collections/richard_lynch/common/roles \
+            guest uvx --from 'ansible-core==2.21.7' ansible-playbook -i localhost, apply.yml | tee "$RUNNER_TEMP/apply.log"
+          grep -Eq '^localhost +: ok=[0-9]+ +changed=0 +unreachable=0 +failed=0 ' "$RUNNER_TEMP/apply.log" || {
+            echo 'The role changed a machine that the old role had installed' >&2; exit 1
+          }
+          after=$(docker exec guest systemctl show docker -p MainPID -p ActiveEnterTimestampMonotonic)
+          echo "before: $before"; echo "after:  $after"
+          [ "$before" = "$after" ] || { echo 'Docker was restarted' >&2; exit 1; }
+      - name: Show Docker logs on failure
+        if: failure()
+        run: docker exec guest journalctl -u docker --no-pager -n 80 || true

@@ -92,14 +92,32 @@
   hosts: localhost
   gather_facts: true
   tasks:
+    - name: Look for the throwaway machine's marker
+      ansible.builtin.stat:
+        path: /etc/molecule-application-docker-throwaway
+      register: _throwaway_marker
+
+    - name: Refuse the install tier on a machine that is not a throwaway
+      # A variable left over in a shell must not be enough to install Docker on somebody's machine.
+      ansible.builtin.assert:
+        that: _throwaway_marker.stat.exists
+        fail_msg: >-
+          MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes is set, but this machine does not carry
+          /etc/molecule-application-docker-throwaway, which only the image of
+          molecule/default/Dockerfile has. Unset the variable: the install tier installs Docker
+          on the machine molecule runs on.
+      when: lookup('env', 'MOLECULE_APPLICATION_DOCKER_THROWAWAY') == 'yes'
+
     - name: Say when the install tier is skipped
       ansible.builtin.debug:
         msg: >-
-          Not installing Docker: that changes the machine molecule runs on. It happens only with
-          MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes, which the workflow's container sets.
+          Not installing Docker: that changes the machine molecule runs on. It happens only in the
+          workflow's throwaway container.
       when: lookup('env', 'MOLECULE_APPLICATION_DOCKER_THROWAWAY') != 'yes'
 
     - name: Apply the role
       ansible.builtin.include_role:
         name: application_docker
-      when: lookup('env', 'MOLECULE_APPLICATION_DOCKER_THROWAWAY') == 'yes'
+      when:
+        - lookup('env', 'MOLECULE_APPLICATION_DOCKER_THROWAWAY') == 'yes'
+        - _throwaway_marker.stat.exists
