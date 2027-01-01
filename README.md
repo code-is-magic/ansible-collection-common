@@ -122,9 +122,6 @@ behaviour and testing.
   the controller. `secrets_manager` needs a service account with write access to
   the vaults in `secrets_manager_allowed_vaults`, which the caller declares in
   inventory together with `secrets_manager_vault` (neither has a default).
-- `application_docker` installs Docker through the `geerlingguy.docker` role,
-  which must be on the roles path
-  (`ansible-galaxy role install geerlingguy.docker`).
 - `reachable_host` needs `dig` on the controller; its automatic resolver-cache
   flush is implemented for a macOS controller only.
 

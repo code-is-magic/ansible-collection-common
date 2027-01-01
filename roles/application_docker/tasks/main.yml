@@ -1,10 +1,151 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 ---
-- name: Install Docker (version-pinned per distro)
-  ansible.builtin.import_role:
-    name: geerlingguy.docker
+- name: Require a Debian-family host
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: application_docker requires a Debian-family host with apt.
+
+# A preview (--check) of a host that has never had this role cannot succeed task by task: the
+# module that adds the repository needs python3-debian, the pinned packages have no candidate
+# before the repository is really added, and the service does not exist before the packages do.
+# Only in such a preview, and only for exactly those answers, does a task below count as done. Any
+# other error fails the preview, and every error fails a real run.
+- name: See whether Docker's apt repository is already there
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/docker.sources
+  register: application_docker_source_before
+
+- name: See whether Docker itself is already there
+  ansible.builtin.stat:
+    path: /usr/bin/dockerd
+  register: application_docker_daemon_before
+
+- name: Note a host without Docker, and a preview of one
+  ansible.builtin.set_fact:
+    application_docker_fresh: "{{ application_docker_fresh_host }}"
+    application_docker_fresh_preview: "{{ ansible_check_mode and application_docker_fresh_host }}"
   vars:
-    docker_packages: "{{ application_docker_packages }}"
+    application_docker_fresh_host: >-
+      {{ not application_docker_source_before.stat.exists
+         and not application_docker_daemon_before.stat.exists }}
+
+- name: Remove the old Docker signing key
+  ansible.builtin.file:
+    path: /etc/apt/trusted.gpg.d/docker.asc
+    state: absent
+
+- name: Remove the old Docker repository
+  ansible.builtin.file:
+    path: "/etc/apt/sources.list.d/download_docker_com_linux_{{ ansible_facts['distribution'] | lower }}.list"
+    state: absent
+
+- name: Remove conflicting packages
+  ansible.builtin.apt:
+    name: [docker, docker.io, docker-engine, docker-doc, docker-compose, docker-compose-v2, podman-docker, containerd, runc]
+    state: absent
+
+- name: Remove the legacy Docker source
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/docker.list
+    state: absent
+
+- name: Refresh the package lists of a host without Docker
+  # A new machine often has no package lists at all, and then nothing can be installed. Done in a
+  # preview too, or the preview could say nothing about the packages: the lists are the only thing
+  # it touches. A host that already has Docker is left alone, as the Galaxy role left it.
+  ansible.builtin.apt:
+    update_cache: true
+  when: application_docker_fresh
+  changed_when: false
+  check_mode: false
+
+- name: Install repository prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, python3-debian]
+    state: present
+
+- name: Configure the Docker repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: deb
+    uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: stable
+    signed_by: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+    state: present
+  register: application_docker_repository
+  # Preview of a fresh host: python3-debian, which this module imports, is not installed yet.
+  failed_when:
+    - application_docker_repository is failed
+    - not (application_docker_fresh_preview and 'python3-debian' in (application_docker_repository.msg | default('')))
+
+- name: Refresh apt after a repository change
+  ansible.builtin.apt:
+    update_cache: true
+  when: application_docker_repository is changed and not ansible_check_mode
+  changed_when: false
+
+- name: Install Docker packages
+  ansible.builtin.apt:
+    name: "{{ application_docker_packages }}"
+    state: present
+    allow_downgrade: true
+  register: application_docker_install
+  # Preview of a fresh host: the repository was not really added, so apt knows no such package.
+  failed_when:
+    - application_docker_install is failed
+    - not (application_docker_fresh_preview and (application_docker_install.msg | default('')) is search('(?i)no package'))
+  notify: Restart systemd docker
+
+- name: Install the Compose plugin
+  ansible.builtin.apt:
+    name: docker-compose-plugin
+    state: present
+    allow_downgrade: true
+  register: application_docker_compose
+  # Preview of a fresh host: as above.
+  failed_when:
+    - application_docker_compose is failed
+    - not (application_docker_fresh_preview and (application_docker_compose.msg | default('')) is search('(?i)no package'))
+  notify: Restart systemd docker
+
+- name: Install the Docker modules' Python dependency
+  ansible.builtin.apt:
+    name: python3-requests
+    state: present
+    install_recommends: false
+
+- name: Start and enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  register: application_docker_service
+  # Preview of a fresh host: the packages were not really installed, so there is no such service.
+  failed_when:
+    - application_docker_service is failed
+    - not (application_docker_fresh_preview and (application_docker_service.msg | default('')) is search('(?i)could not find the requested service'))
+
+- name: Say what the preview of a host without Docker could not check
+  # Not a success to lean on: the tasks above counted as done without an answer from apt or systemd.
+  ansible.builtin.debug:
+    msg:
+      - "PREVIEW ONLY, NOT CHECKED: Docker's repository is not added in a preview, so apt was never asked"
+      - "whether these packages exist at these versions: {{ application_docker_packages | join(' ') }} docker-compose-plugin."
+      - "daemon.json and the systemd drop-in are not rendered either: their directories come with the install."
+      - "A real run adds the repository and fails if a package or a pin is not served."
+  when: application_docker_fresh_preview
+
+- name: Ensure the Docker configuration directory exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Check for the Docker configuration directory
+  ansible.builtin.stat:
+    path: /etc/docker
+  register: application_docker_config_dir
 
 - name: Bound container log growth
   # WHY THIS EXISTS: see the note in defaults/main.yml. Without max-size/max-file the json-file
@@ -19,6 +160,7 @@
     # starting AT ALL, which means every container on the host goes down.
     validate: "python3 -c \"import json,sys; json.load(open(sys.argv[1]))\" %s"
   notify: Restart systemd docker
+  when: not ansible_check_mode or application_docker_config_dir.stat.exists
 
 # A DROP-IN, not a replacement unit.
 #
@@ -44,9 +186,20 @@
     state: directory
     mode: "0755"
 
+- name: Check for the docker drop-in directory
+  ansible.builtin.stat:
+    path: /etc/systemd/system/docker.service.d
+  register: application_docker_dropin_dir
+
 - name: Configure the systemd drop-in for docker
   ansible.builtin.template:
     src: "{{ role_path }}/templates/docker.service.j2"
     dest: /etc/systemd/system/docker.service.d/10-ansible.conf
     mode: "0644"
   notify: Restart systemd docker
+  when: not ansible_check_mode or application_docker_dropin_dir.stat.exists
+
+# The Galaxy role this one replaced restarted Docker before it returned. A caller's next task must
+# meet the daemon this role configured, not the one from before.
+- name: Restart Docker now if anything changed
+  ansible.builtin.meta: flush_handlers

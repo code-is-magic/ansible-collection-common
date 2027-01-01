@@ -4,7 +4,7 @@
 
 Installs Docker and owns its daemon configuration:
 
-- installs through `geerlingguy.docker`, **pinned per distro** (Debian and
+- installs Docker **pinned per distro**, the Compose plugin and `python3-requests` (Debian and
   Ubuntu use different version strings, so each family gets its own pin; see
   `defaults/main.yml` for why);
 - writes `/etc/docker/daemon.json` with **bounded container logs** (json-file,
@@ -27,7 +27,9 @@ See `meta/argument_specs.py`; defaults in `defaults/main.yml`. Commonly set:
 
 ## Requirements
 
-`geerlingguy.docker` on the roles path.
+Only `ansible.builtin` and a Debian-family host with apt are needed. The supported
+releases are Debian bookworm and Ubuntu noble. Variables belonging to the former
+`geerlingguy.docker` dependency are no longer read.
 
 ## Safety notes
 
@@ -43,3 +45,17 @@ See `meta/argument_specs.py`; defaults in `defaults/main.yml`. Commonly set:
 `molecule test` (render tier) renders both templates from the role and evaluates
 the role's own package-pin expression for Debian, Ubuntu and pin-off. It does
 not install Docker.
+
+With `MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes`, on a machine that carries the file
+`/etc/molecule-application-docker-throwaway`, the same scenario also has an
+install tier: it **installs Docker on the machine molecule runs on**, runs the
+role a second time, which must change nothing, and then checks the pins, the
+Compose plugin, `import requests`, the daemon's settings and a container that
+runs. The workflow `molecule-application-docker` runs it in a throwaway
+container (`molecule/default/Dockerfile`) on Ubuntu 24.04 and Debian 12, after
+`molecule check` has previewed the role on the machine that has nothing yet.
+Never set the variable on a machine you keep; without the file the scenario
+refuses it. The `migrate` jobs seed a machine with the role as it was in 1.2.1 and
+`geerlingguy.docker` 7.9.0, then run this role: nothing may change and Docker
+must not restart. Seeded without `python3-requests`, exactly that package is
+added, still without a restart.

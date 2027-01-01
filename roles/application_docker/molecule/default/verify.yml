@@ -13,6 +13,15 @@
     dropin_tcp: "{{ lookup('file', _tmp ~ '/dropin.tcp.conf').splitlines() }}"
 
   tasks:
+    - name: The role installs its own dependencies
+      ansible.builtin.assert:
+        that:
+          - "'geerlingguy' not in role_tasks"
+          - "'docker-compose-plugin' in role_tasks"
+          - "'python3-requests' in role_tasks"
+      vars:
+        role_tasks: "{{ lookup('file', playbook_dir ~ '/../../tasks/main.yml') }}"
+
     - name: daemon.json bounds container logs by default (and parses as JSON at all)
       ansible.builtin.assert:
         that:
@@ -67,3 +76,86 @@
           - "'docker-ce' in r.pkgs_unpinned"
         fail_msg: "{{ r.pkgs_unpinned | to_json }}"
         quiet: true
+
+# Install tier: what the role left on the throwaway machine. Skipped with the install itself.
+- name: Verify the installed Docker
+  hosts: localhost
+  gather_facts: true
+  vars_files:
+    - ../../defaults/main.yml
+  tasks:
+    - name: Check the install, on a throwaway machine only
+      when: lookup('env', 'MOLECULE_APPLICATION_DOCKER_THROWAWAY') == 'yes'
+      block:
+        - name: Gather installed package versions
+          ansible.builtin.package_facts:
+            manager: apt
+
+        - name: The packages are at this distribution's pins
+          ansible.builtin.assert:
+            that:
+              - ansible_facts.packages['docker-ce'][0].version == application_docker_version_resolved
+              - ansible_facts.packages['docker-ce-cli'][0].version == application_docker_version_resolved
+              - ansible_facts.packages['containerd.io'][0].version == application_docker_containerd_resolved
+              - "'docker-compose-plugin' in ansible_facts.packages"
+              - "'python3-requests' in ansible_facts.packages"
+            fail_msg: >-
+              docker-ce {{ ansible_facts.packages['docker-ce'] | default([]) | map(attribute='version') | list }},
+              containerd.io {{ ansible_facts.packages['containerd.io'] | default([]) | map(attribute='version') | list }}
+
+        - name: Read the daemon's version
+          ansible.builtin.command:
+            argv: [docker, version, --format, "{{ '{{.Server.Version}}' }}"]
+          register: docker_server_version
+          changed_when: false
+
+        - name: The compose plugin answers
+          ansible.builtin.command:
+            argv: [docker, compose, version]
+          changed_when: false
+
+        - name: The system Python imports requests
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -c, import requests]
+          changed_when: false
+
+        - name: Read daemon.json
+          ansible.builtin.slurp:
+            src: /etc/docker/daemon.json
+          register: daemon_config_file
+
+        - name: Look at the apt source files
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - /etc/apt/sources.list.d/docker.sources
+            - /etc/apt/sources.list.d/docker.list
+          register: repository_files
+
+        - name: Read the docker service
+          ansible.builtin.systemd_service:
+            name: docker
+          register: docker_service
+
+        - name: The daemon, its settings, its service and its apt source are as the role leaves them
+          ansible.builtin.assert:
+            that:
+              - docker_server_version.stdout == (application_docker_version_resolved | regex_replace('^5:', '') | regex_replace('-1~.*$', ''))
+              - daemon_config['log-driver'] == 'json-file'
+              - daemon_config['log-opts']['max-size'] == '50m'
+              - daemon_config['log-opts']['max-file'] == '3'
+              - docker_service.status.ActiveState == 'active'
+              - docker_service.status.UnitFileState == 'enabled'
+              - repository_files.results[0].stat.exists
+              - not repository_files.results[1].stat.exists
+          vars:
+            daemon_config: "{{ daemon_config_file.content | b64decode | from_json }}"
+
+        - name: A container runs
+          ansible.builtin.command:
+            argv: [docker, run, --rm, hello-world]
+          register: hello_world
+          retries: 3
+          delay: 10
+          until: hello_world.rc == 0
+          changed_when: false

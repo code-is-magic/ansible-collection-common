@@ -11,6 +11,36 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] — 2027-01-01
+
+### Added
+
+- `application_docker` installs `python3-requests`, which the `community.docker` modules import.
+  Callers added it by hand until now.
+- The role's molecule scenario has an install tier that really installs Docker, on Ubuntu 24.04
+  and Debian 12, in a throwaway container of the workflow `molecule-application-docker`: a
+  check-mode preview on the fresh machine, the install, a second run that must change nothing,
+  and a container that runs. Without `MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes` the scenario
+  renders only, as before.
+
+### Changed
+
+- **`application_docker` installs Docker itself and no longer needs the Galaxy role
+  `geerlingguy.docker`.** A caller that installs collections only can now run it. It adds Docker's
+  apt repository, the pinned packages and the Compose plugin as that role did at 7.9.0, so a host
+  the old role installed sees no change and no restart of Docker. The one exception is a host
+  without `python3-requests`: it gets that package, and nothing else changes. The pins are
+  unchanged. The workflow proves both cases against the 1.2.1 role on both distributions.
+- The role gets through `--check` on a host where nothing is installed yet. Only there, and only
+  for what a preview cannot know (the repository module's library, the packages of a repository
+  that is not added yet, the service), a task counts as done; any other error fails the preview.
+- On a host without Docker the role refreshes the package lists first, in a preview too: a new
+  machine with none could install nothing. A host that has Docker is not refreshed, as before.
+- The pins are chosen from `ansible_distribution` as before, and from the gathered fact when
+  ansible-core no longer injects that variable (2.24).
+- Variables of `geerlingguy.docker` (`docker_users`, `docker_daemon_options`, `docker_add_repo` and
+  the others) are no longer read. Daemon settings go in `application_docker_daemon_config`.
+
 ## [1.2.1] — 2026-12-30
 
 ### Changed

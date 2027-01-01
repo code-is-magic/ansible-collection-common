@@ -5,3 +5,5 @@
     state: restarted
     daemon_reload: true
     name: docker
+  # Nothing to restart in the preview of a host that has no Docker yet.
+  when: not (application_docker_fresh_preview | default(false))
