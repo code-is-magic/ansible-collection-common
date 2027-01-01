@@ -34,3 +34,9 @@ provisioner:
     verify: verify.yml
 verifier:
   name: ansible
+scenario:
+  # `molecule check` converges first by default. Here it is the preview of a machine that has
+  # nothing yet, so it must not.
+  check_sequence:
+    - dependency
+    - check
