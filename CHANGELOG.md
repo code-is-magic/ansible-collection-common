@@ -11,6 +11,27 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] — 2027-01-01
+
+### Added
+
+- `application_docker` installs `python3-requests`, which the `community.docker` modules import.
+  Callers added it by hand until now.
+- A molecule scenario `install` really installs Docker, on Ubuntu 24.04 and Debian 12, in a
+  throwaway container of the workflow `molecule-application-docker`: a check-mode preview on the
+  fresh machine, the install, a second run that must change nothing, and a container that runs.
+
+### Changed
+
+- **`application_docker` installs Docker itself and no longer needs the Galaxy role
+  `geerlingguy.docker`.** A caller that installs collections only can now run it. It adds Docker's
+  apt repository, the pinned packages and the Compose plugin as that role did at 7.9.0, so a host
+  the old role installed sees no change, unless it lacks `python3-requests`, which is then
+  installed. The pins are unchanged.
+- The role gets through `--check` on a host where nothing is installed yet.
+- Variables of `geerlingguy.docker` (`docker_users`, `docker_daemon_options`, `docker_add_repo` and
+  the others) are no longer read. Daemon settings go in `application_docker_daemon_config`.
+
 ## [1.2.1] — 2026-12-30
 
 ### Changed

@@ -14,7 +14,7 @@ argument_specs = ArgumentSpecs(
         "main": ArgumentSpec(
             short_description="Install Docker (version-pinned per distro) and own its daemon config",
             description=[
-                "Installs Docker through geerlingguy.docker with a per-distro version pin, writes",
+                "Installs Docker with a per-distro version pin, writes",
                 "/etc/docker/daemon.json (log rotation by default), and a systemd drop-in that keeps",
                 "dockerd on the unix socket unless a TCP socket is deliberately enabled.",
             ],

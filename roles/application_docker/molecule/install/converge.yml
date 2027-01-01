@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+---
+- name: Install Docker on a throwaway machine
+  hosts: localhost
+  gather_facts: true
+  tasks:
+    - name: Refuse to install on an unapproved machine
+      ansible.builtin.assert:
+        that: lookup('env', 'MOLECULE_APPLICATION_DOCKER_THROWAWAY') == 'yes'
+        fail_msg: >-
+          This scenario installs Docker on the machine it runs on and is meant for the
+          throwaway container of the workflow. Set MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes.
+
+    - name: Apply the role
+      ansible.builtin.include_role:
+        name: application_docker

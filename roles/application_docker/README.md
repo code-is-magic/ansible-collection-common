@@ -4,7 +4,7 @@
 
 Installs Docker and owns its daemon configuration:
 
-- installs through `geerlingguy.docker`, **pinned per distro** (Debian and
+- installs Docker **pinned per distro**, the Compose plugin and `python3-requests` (Debian and
   Ubuntu use different version strings, so each family gets its own pin; see
   `defaults/main.yml` for why);
 - writes `/etc/docker/daemon.json` with **bounded container logs** (json-file,
@@ -27,7 +27,9 @@ See `meta/argument_specs.py`; defaults in `defaults/main.yml`. Commonly set:
 
 ## Requirements
 
-`geerlingguy.docker` on the roles path.
+Only `ansible.builtin` and a Debian-family host with apt are needed. The supported
+releases are Debian bookworm and Ubuntu noble. Variables belonging to the former
+`geerlingguy.docker` dependency are no longer read.
 
 ## Safety notes
 
@@ -43,3 +45,8 @@ See `meta/argument_specs.py`; defaults in `defaults/main.yml`. Commonly set:
 `molecule test` (render tier) renders both templates from the role and evaluates
 the role's own package-pin expression for Debian, Ubuntu and pin-off. It does
 not install Docker.
+
+`molecule test -s install` installs Docker on the machine running it, checks a
+fresh check-mode preview and idempotence, and runs a container. It is intended
+for the workflow's throwaway container and requires
+`MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes`.

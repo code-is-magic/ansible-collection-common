@@ -5,6 +5,7 @@
 ---
 dependency:
   name: galaxy
+  enabled: false
 driver:
   name: default
 platforms:

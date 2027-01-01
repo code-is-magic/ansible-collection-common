@@ -1,10 +1,96 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 ---
-- name: Install Docker (version-pinned per distro)
-  ansible.builtin.import_role:
-    name: geerlingguy.docker
-  vars:
-    docker_packages: "{{ application_docker_packages }}"
+- name: Require a Debian-family host
+  ansible.builtin.assert:
+    that: ansible_os_family == 'Debian'
+    fail_msg: application_docker requires a Debian-family host with apt.
+
+- name: Remove the old Docker signing key
+  ansible.builtin.file:
+    path: /etc/apt/trusted.gpg.d/docker.asc
+    state: absent
+
+- name: Remove the old Docker repository
+  ansible.builtin.file:
+    path: "/etc/apt/sources.list.d/download_docker_com_linux_{{ ansible_distribution | lower }}.list"
+    state: absent
+
+- name: Remove conflicting packages
+  ansible.builtin.apt:
+    name: [docker, docker.io, docker-engine, docker-doc, docker-compose, docker-compose-v2, podman-docker, containerd, runc]
+    state: absent
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Remove the legacy Docker source
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/docker.list
+    state: absent
+
+- name: Install repository prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, python3-debian]
+    state: present
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Configure the Docker repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: deb
+    uris: "https://download.docker.com/linux/{{ ansible_distribution | lower }}"
+    suites: "{{ ansible_distribution_release }}"
+    components: stable
+    signed_by: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+    state: present
+  register: application_docker_repository
+  # In check mode the prerequisite package and repository do not yet exist.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Refresh apt after a repository change
+  ansible.builtin.apt:
+    update_cache: true
+  when: application_docker_repository is changed and not ansible_check_mode
+  changed_when: false
+
+- name: Install Docker packages
+  ansible.builtin.apt:
+    name: "{{ application_docker_packages }}"
+    state: present
+    allow_downgrade: true
+  ignore_errors: "{{ ansible_check_mode }}"
+  notify: Restart systemd docker
+
+- name: Install the Compose plugin
+  ansible.builtin.apt:
+    name: docker-compose-plugin
+    state: present
+    allow_downgrade: true
+  ignore_errors: "{{ ansible_check_mode }}"
+  notify: Restart systemd docker
+
+- name: Install the Docker modules' Python dependency
+  ansible.builtin.apt:
+    name: python3-requests
+    state: present
+    install_recommends: false
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Start and enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Ensure the Docker configuration directory exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Check for the Docker configuration directory
+  ansible.builtin.stat:
+    path: /etc/docker
+  register: application_docker_config_dir
 
 - name: Bound container log growth
   # WHY THIS EXISTS: see the note in defaults/main.yml. Without max-size/max-file the json-file
@@ -19,6 +105,7 @@
     # starting AT ALL, which means every container on the host goes down.
     validate: "python3 -c \"import json,sys; json.load(open(sys.argv[1]))\" %s"
   notify: Restart systemd docker
+  when: not ansible_check_mode or application_docker_config_dir.stat.exists
 
 # A DROP-IN, not a replacement unit.
 #
@@ -44,9 +131,15 @@
     state: directory
     mode: "0755"
 
+- name: Check for the docker drop-in directory
+  ansible.builtin.stat:
+    path: /etc/systemd/system/docker.service.d
+  register: application_docker_dropin_dir
+
 - name: Configure the systemd drop-in for docker
   ansible.builtin.template:
     src: "{{ role_path }}/templates/docker.service.j2"
     dest: /etc/systemd/system/docker.service.d/10-ansible.conf
     mode: "0644"
   notify: Restart systemd docker
+  when: not ansible_check_mode or application_docker_dropin_dir.stat.exists

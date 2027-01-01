@@ -13,6 +13,15 @@
     dropin_tcp: "{{ lookup('file', _tmp ~ '/dropin.tcp.conf').splitlines() }}"
 
   tasks:
+    - name: The role installs its own dependencies
+      ansible.builtin.assert:
+        that:
+          - "'geerlingguy' not in role_tasks"
+          - "'docker-compose-plugin' in role_tasks"
+          - "'python3-requests' in role_tasks"
+      vars:
+        role_tasks: "{{ lookup('file', playbook_dir ~ '/../../tasks/main.yml') }}"
+
     - name: daemon.json bounds container logs by default (and parses as JSON at all)
       ansible.builtin.assert:
         that:
