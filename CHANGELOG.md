@@ -17,9 +17,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 - `application_docker` installs `python3-requests`, which the `community.docker` modules import.
   Callers added it by hand until now.
-- A molecule scenario `install` really installs Docker, on Ubuntu 24.04 and Debian 12, in a
-  throwaway container of the workflow `molecule-application-docker`: a check-mode preview on the
-  fresh machine, the install, a second run that must change nothing, and a container that runs.
+- The role's molecule scenario has an install tier that really installs Docker, on Ubuntu 24.04
+  and Debian 12, in a throwaway container of the workflow `molecule-application-docker`: a
+  check-mode preview on the fresh machine, the install, a second run that must change nothing,
+  and a container that runs. Without `MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes` the scenario
+  renders only, as before.
 
 ### Changed
 

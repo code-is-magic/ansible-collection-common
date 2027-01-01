@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Template-render tier. The role installs Docker and restarts
-# dockerd, so the scenario never converges it: it renders the role's OWN templates and
-# evaluates the role's OWN package-pin expression from defaults/main.yml, into a temp dir.
+# Two tiers in one scenario.
+#
+# Render tier, always: the role installs Docker and restarts dockerd, so on a developer's machine
+# the scenario never converges it. It renders the role's OWN templates and evaluates the role's OWN
+# package-pin expression from defaults/main.yml, into a temp dir.
+#
+# Install tier, only with MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes: the role is converged for
+# real on the machine molecule runs on, and verify.yml reads the result. The workflow
+# molecule-application-docker sets it, in a container built from this directory's Dockerfile.
 ---
 dependency:
   name: galaxy

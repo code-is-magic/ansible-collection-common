@@ -1,4 +1,5 @@
-# This project's own workflow for the application_docker install scenario.
+# This project's own workflow (not template-core's): application_docker's molecule scenario with its
+# install tier, which really installs Docker, in a throwaway container on a GitHub-hosted runner.
 name: molecule-application-docker
 on:
   pull_request:
@@ -42,7 +43,7 @@ jobs:
           BASE: ${{ matrix.base }}
         run: |
           set -euo pipefail
-          docker build --build-arg BASE="$BASE" -t application-docker-guest roles/application_docker/molecule/install
+          docker build --build-arg BASE="$BASE" -t application-docker-guest roles/application_docker/molecule/default
           docker run -d --name guest --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
             --tmpfs /run --tmpfs /run/lock -v /var/lib/docker \
             -v "$GITHUB_WORKSPACE:/work/ansible_collections/richard_lynch/common" \
@@ -63,18 +64,24 @@ jobs:
           esac
           docker cp "$(command -v uv)" guest:/usr/local/bin/uv
           docker cp "$(command -v uvx)" guest:/usr/local/bin/uvx
-      - name: Run render scenario
-        # It installs nothing and writes only to /tmp, so it runs first, on the untouched machine.
-        run: |
-          set -euo pipefail
-          docker exec -w /work/ansible_collections/richard_lynch/common/roles/application_docker guest \
-            uvx --from 'molecule==26.12.0' --with 'ansible-core==2.21.7' molecule test
-      - name: Run install scenario
+      - name: Preview on the machine that has nothing yet
+        # `molecule check` is the converge playbook with --check: the role must get through it
+        # before Docker, its repository or /etc/docker exist.
         run: |
           set -euo pipefail
           docker exec -e MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes \
             -w /work/ansible_collections/richard_lynch/common/roles/application_docker guest \
-            uvx --from 'molecule==26.12.0' --with 'ansible-core==2.21.7' molecule test -s install
+            uvx --from 'molecule==26.12.0' --with 'ansible-core==2.21.7' molecule check
+          if docker exec guest test -e /usr/bin/docker; then
+            echo 'The preview installed Docker' >&2; exit 1
+          fi
+      - name: Install, run again, verify
+        # `molecule test`: converge, a second converge that must change nothing, then verify.yml.
+        run: |
+          set -euo pipefail
+          docker exec -e MOLECULE_APPLICATION_DOCKER_THROWAWAY=yes \
+            -w /work/ansible_collections/richard_lynch/common/roles/application_docker guest \
+            uvx --from 'molecule==26.12.0' --with 'ansible-core==2.21.7' molecule test
       - name: Show Docker logs on failure
         if: failure()
         run: docker exec guest journalctl -u docker --no-pager -n 80 || true
