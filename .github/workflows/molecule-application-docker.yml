@@ -90,14 +90,16 @@ jobs:
         run: docker exec guest journalctl -u docker --no-pager -n 80 || true
   migrate:
     # The promise to callers of 1.2.1: on a machine that the old role installed, with
-    # geerlingguy.docker 7.9.0, this role changes nothing and does not restart Docker.
-    name: molecule migrate (${{ matrix.base }})
+    # geerlingguy.docker 7.9.0, this role changes nothing and does not restart Docker. The one
+    # exception is a machine without python3-requests: it gets that package, and nothing else.
+    name: molecule migrate (${{ matrix.base }}, requests ${{ matrix.requests }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         base: ["ubuntu:24.04", "debian:12"]
+        requests: [present, absent]
     env:
       ROLE_DIR: /work/ansible_collections/richard_lynch/common/roles/application_docker
     steps:
@@ -145,22 +147,35 @@ jobs:
           docker cp "$(command -v uv)" guest:/usr/local/bin/uv
           docker cp "$(command -v uvx)" guest:/usr/local/bin/uvx
       - name: Seed with the old roles
+        env:
+          SEED_REQUESTS: ${{ matrix.requests == 'present' }}
         run: |
           set -euo pipefail
           docker exec guest uvx --from 'ansible-core==2.21.7' ansible-galaxy role install geerlingguy.docker,7.9.0 -p /opt/galaxy-roles
           docker exec -w "$ROLE_DIR/molecule/default/migration" \
             -e ANSIBLE_ROLES_PATH=/work/ansible_collections/richard_lynch/common/.old-release/roles:/opt/galaxy-roles \
-            guest uvx --from 'ansible-core==2.21.7' ansible-playbook -i localhost, seed.yml
+            guest uvx --from 'ansible-core==2.21.7' ansible-playbook -i localhost, seed.yml \
+            -e "seed_requests=$SEED_REQUESTS"
       - name: This role must change nothing
+        env:
+          # A machine without python3-requests gets it: one change, by that task.
+          EXPECTED: ${{ matrix.requests == 'present' && '0' || '1' }}
         run: |
           set -euo pipefail
           before=$(docker exec guest systemctl show docker -p MainPID -p ActiveEnterTimestampMonotonic)
           docker exec -w "$ROLE_DIR/molecule/default/migration" \
             -e ANSIBLE_ROLES_PATH=/work/ansible_collections/richard_lynch/common/roles \
             guest uvx --from 'ansible-core==2.21.7' ansible-playbook -i localhost, apply.yml | tee "$RUNNER_TEMP/apply.log"
-          grep -Eq '^localhost +: ok=[0-9]+ +changed=0 +unreachable=0 +failed=0 ' "$RUNNER_TEMP/apply.log" || {
-            echo 'The role changed a machine that the old role had installed' >&2; exit 1
+          grep -Eq "^localhost +: ok=[0-9]+ +changed=$EXPECTED +unreachable=0 +failed=0 " "$RUNNER_TEMP/apply.log" || {
+            echo "Expected changed=$EXPECTED on a machine that the old role had installed" >&2; exit 1
           }
+          if [ "$EXPECTED" = 1 ]; then
+            grep -A3 "Install the Docker modules' Python dependency" "$RUNNER_TEMP/apply.log" > "$RUNNER_TEMP/requests-task.log"
+            grep -q '^changed:' "$RUNNER_TEMP/requests-task.log" || {
+              echo 'The one change was not python3-requests' >&2; exit 1
+            }
+            docker exec guest /usr/bin/python3 -c 'import requests'
+          fi
           after=$(docker exec guest systemctl show docker -p MainPID -p ActiveEnterTimestampMonotonic)
           echo "before: $before"; echo "after:  $after"
           [ "$before" = "$after" ] || { echo 'Docker was restarted' >&2; exit 1; }

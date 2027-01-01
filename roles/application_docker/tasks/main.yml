@@ -7,16 +7,25 @@
 
 # A preview (--check) of a host that has never had this role cannot succeed task by task: the pinned
 # packages have no candidate before the repository is really added, and the service does not exist
-# before the packages do. Only there are those errors passed over. In a preview of an installed
-# host, and in every real run, an error is an error.
+# before the packages do. Only there are those errors passed over, so such a preview says what would
+# be done and cannot promise that it will work. In a preview of a host that has Docker or its
+# repository, and in every real run, an error is an error.
 - name: See whether Docker's apt repository is already there
   ansible.builtin.stat:
     path: /etc/apt/sources.list.d/docker.sources
   register: application_docker_source_before
 
+- name: See whether Docker itself is already there
+  ansible.builtin.stat:
+    path: /usr/bin/dockerd
+  register: application_docker_daemon_before
+
 - name: Note a preview of a host without Docker
   ansible.builtin.set_fact:
-    application_docker_fresh_preview: "{{ ansible_check_mode and not application_docker_source_before.stat.exists }}"
+    application_docker_fresh_preview: >-
+      {{ ansible_check_mode
+         and not application_docker_source_before.stat.exists
+         and not application_docker_daemon_before.stat.exists }}
 
 - name: Remove the old Docker signing key
   ansible.builtin.file:

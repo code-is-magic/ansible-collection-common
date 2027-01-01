@@ -55,6 +55,7 @@ runs. The workflow `molecule-application-docker` runs it in a throwaway
 container (`molecule/default/Dockerfile`) on Ubuntu 24.04 and Debian 12, after
 `molecule check` has previewed the role on the machine that has nothing yet.
 Never set the variable on a machine you keep; without the file the scenario
-refuses it. A third job seeds a machine with the role as it was in 1.2.1 and
-`geerlingguy.docker` 7.9.0, then runs this role: nothing may change and Docker
-must not restart.
+refuses it. The `migrate` jobs seed a machine with the role as it was in 1.2.1 and
+`geerlingguy.docker` 7.9.0, then run this role: nothing may change and Docker
+must not restart. Seeded without `python3-requests`, exactly that package is
+added, still without a restart.
