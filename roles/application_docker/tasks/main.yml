@@ -2,7 +2,7 @@
 ---
 - name: Require a Debian-family host
   ansible.builtin.assert:
-    that: ansible_os_family == 'Debian'
+    that: ansible_facts['os_family'] == 'Debian'
     fail_msg: application_docker requires a Debian-family host with apt.
 
 - name: Remove the old Docker signing key
@@ -12,7 +12,7 @@
 
 - name: Remove the old Docker repository
   ansible.builtin.file:
-    path: "/etc/apt/sources.list.d/download_docker_com_linux_{{ ansible_distribution | lower }}.list"
+    path: "/etc/apt/sources.list.d/download_docker_com_linux_{{ ansible_facts['distribution'] | lower }}.list"
     state: absent
 
 - name: Remove conflicting packages
@@ -27,19 +27,23 @@
     state: absent
 
 - name: Install repository prerequisites
+  # A new machine often has no package lists at all, and then nothing can be installed. The lists
+  # are refreshed when they are older than an hour; that alone never reports a change.
   ansible.builtin.apt:
     name: [ca-certificates, python3-debian]
     state: present
+    update_cache: true
+    cache_valid_time: 3600
   ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Configure the Docker repository
   ansible.builtin.deb822_repository:
     name: docker
     types: deb
-    uris: "https://download.docker.com/linux/{{ ansible_distribution | lower }}"
-    suites: "{{ ansible_distribution_release }}"
+    uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
     components: stable
-    signed_by: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+    signed_by: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
     state: present
   register: application_docker_repository
   # In check mode the prerequisite package and repository do not yet exist.

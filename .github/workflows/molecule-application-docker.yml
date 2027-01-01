@@ -63,6 +63,12 @@ jobs:
           esac
           docker cp "$(command -v uv)" guest:/usr/local/bin/uv
           docker cp "$(command -v uvx)" guest:/usr/local/bin/uvx
+      - name: Run render scenario
+        # It installs nothing and writes only to /tmp, so it runs first, on the untouched machine.
+        run: |
+          set -euo pipefail
+          docker exec -w /work/ansible_collections/richard_lynch/common/roles/application_docker guest \
+            uvx --from 'molecule==26.12.0' --with 'ansible-core==2.21.7' molecule test
       - name: Run install scenario
         run: |
           set -euo pipefail
