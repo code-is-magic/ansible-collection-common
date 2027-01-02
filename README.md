@@ -87,9 +87,9 @@ A setting that is given but empty is an error too, not a way to switch Connect o
 variables literal values: a template inside a variable that feeds a lookup option may not be
 rendered, so pass a templated value as a lookup argument instead.
 Use `-e onepassword_connect_disabled=true` to switch this run back to the service account; the
-lookup warns when it does so. A read by the service account, switched back or not, fails if
-`OP_CONNECT_HOST` or `OP_CONNECT_TOKEN` is exported, because the `op` CLI would then read through
-Connect. The cache keeps Connect and
+lookup warns when it does so, and fails if `OP_CONNECT_HOST` or `OP_CONNECT_TOKEN` is exported,
+because the `op` CLI would then still read through Connect. Do not export those two at all: the
+lookup never reads them, but the `op` CLI does. The cache keeps Connect and
 service-account reads apart.
 
 A module in another collection builds on the base like this:

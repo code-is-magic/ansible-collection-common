@@ -206,15 +206,12 @@ def test_connect_options_and_variables_choose_route_and_fail_closed(tmp_path, lo
     host, token = "https://connect.example.com", "fake-connect-token-value"
     token_file = tmp_path / "token"
     token_file.write_text(f"  {token}\n")
-    assert loaded() == ["fetched"]
-    assert loaded.calls == [{"variables": loaded.variables, "field": FIELD, "vault": VAULT}]
-    # Exported settings never choose Connect: a service-account read refuses to run with them
-    # (upstream would follow them), and explicit settings still win below.
+    # The lookup itself never reads the exported settings: with none of its own set, the
+    # upstream call is what it always was.
     monkeypatch.setenv("OP_CONNECT_HOST", host)
     monkeypatch.setenv("OP_CONNECT_TOKEN", token)
-    with pytest.raises(AnsibleError, match="OP_CONNECT_HOST and OP_CONNECT_TOKEN"):
-        loaded()
-    assert len(loaded.calls) == 1
+    assert loaded() == ["fetched"]
+    assert loaded.calls == [{"variables": loaded.variables, "field": FIELD, "vault": VAULT}]
     for options in (
         {"connect_host": host, "connect_token": token},
         {"connect_host": host, "connect_token_file": str(token_file)},
@@ -284,7 +281,7 @@ def test_connect_disabled_switches_to_service_account(loaded, monkeypatch):
     assert "fake-token" not in warnings[-1] and "example.com" not in warnings[-1]
     # Upstream and the op CLI would still read through Connect from these, so the switch fails.
     monkeypatch.setenv("OP_CONNECT_HOST", "https://connect.example.com")
-    with pytest.raises(AnsibleError, match="OP_CONNECT_HOST"):
+    with pytest.raises(AnsibleError, match="switched off.*OP_CONNECT_HOST"):
         loaded(variables=variables, refresh=True)
     assert len(loaded.calls) == 1
 
@@ -338,4 +335,9 @@ def test_connect_token_is_redacted_from_output_errors_and_cache(tmp_path, loaded
     loaded.values[0] = "fetched"
     assert loaded(refresh=True, **options) == ["fetched"]
     assert all(token not in line for line in output)
+    # A token file that cannot be decoded: nothing chained to the error holds its bytes.
+    undecodable = tmp_path / "undecodable"
+    undecodable.write_bytes(b"\xff \n")
+    assert loaded(refresh=True, connect_host="https://connect.example.com",
+                  connect_token_file=str(undecodable)) == ["fetched"]
     assert token.encode() not in (tmp_path / "project" / opc.DEFAULT_CACHE_FILE).read_bytes()

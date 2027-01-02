@@ -59,8 +59,8 @@ DOCUMENTATION = """
             description:
                 - Switch Connect off for this run and use the service account instead. The lookup
                   warns that it did.
-                - Like every read by the service account, it fails when C(OP_CONNECT_HOST) or
-                  C(OP_CONNECT_TOKEN) is exported (see the notes).
+                - Fails when C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN) is exported, because the
+                  C(op) CLI would then still read through Connect.
             type: bool
             default: false
             version_added: "1.4.0"
@@ -111,9 +111,10 @@ DOCUMENTATION = """
             default: false
             type: bool
     notes:
-        - Connect is chosen only by the C(connect_*) options. A read by the service account fails
-          when C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN) is exported, because the C(op) CLI would
-          read through Connect from them and the result would be cached as the service account's.
+        - This lookup chooses Connect only by its C(connect_*) options and never reads
+          C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN). The C(op) CLI does read them, so do not export
+          them - a call without C(connect_*) options would then go through Connect, as it always
+          has, and be cached as a service-account read.
         - Drop-in replacement for C(community.general.onepassword) with identical parameters.
         - The cache file holds plaintext secrets and must never be committed.
         - Where the cache lives depends on how Ansible was started (see C(cache_file)). Run every
@@ -187,22 +188,22 @@ class LookupModule(LookupBase):
         connect = any(
             setting is not None for setting in (connect_host, connect_token, connect_token_file)
         )
-        if connect and self.get_option("connect_disabled"):
-            display.warning(
-                "onepassword_cached: Connect is switched off for this run; reads use the service account"
-            )
-            connect = False
-        if not connect:
+        if self.get_option("connect_disabled"):
             # Only the presence of the variables is checked, never their values: upstream and the
-            # op CLI would read through Connect from them whatever this lookup passes, and the
-            # value would be cached as the service account's.
+            # op CLI would read through Connect from them whatever this lookup passes, so the
+            # switch would not do what it says.
             exported = [name for name in ("OP_CONNECT_HOST", "OP_CONNECT_TOKEN") if name in os.environ]
             if exported:
                 raise AnsibleError(
-                    "onepassword_cached reads by the service account here, but "
-                    f"{' and '.join(exported)} is exported and would send the read through 1Password "
-                    "Connect; unset it, or choose Connect with the connect_* options"
+                    "1Password Connect is switched off for this run, but "
+                    f"{' and '.join(exported)} is exported and would still send reads through "
+                    "Connect; unset it"
                 )
+            if connect:
+                display.warning(
+                    "onepassword_cached: Connect is switched off for this run; reads use the service account"
+                )
+            connect = False
         if connect:
             if not connect_host:
                 raise AnsibleError("1Password Connect requires connect_host")
@@ -212,9 +213,11 @@ class LookupModule(LookupBase):
                 raise AnsibleError("1Password Connect requires only one of connect_token and connect_token_file")
             if connect_token_file is not None:
                 try:
-                    with open(connect_token_file, "r") as f:
+                    # errors="replace": a decoding error would carry the file's bytes, which
+                    # are the token, in the exception chained to the one raised here.
+                    with open(connect_token_file, "r", errors="replace") as f:
                         connect_token = f.read().strip()
-                except (OSError, UnicodeError):
+                except OSError:
                     raise AnsibleError("1Password Connect token file is unreadable") from None
                 if not connect_token:
                     raise AnsibleError("1Password Connect token file is empty")
