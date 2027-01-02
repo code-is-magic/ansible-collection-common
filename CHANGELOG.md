@@ -11,6 +11,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `onepassword_cached` can read through 1Password Connect per call, with a separate cache and an
+  explicit switch back to the service account.
+
 ## [1.3.0] — 2027-01-01
 
 ### Added

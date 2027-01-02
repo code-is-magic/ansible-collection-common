@@ -27,6 +27,45 @@ DOCUMENTATION = """
         section:
             description: Item section containing the field.
             type: str
+        connect_host:
+            description:
+                - 1Password Connect server URL. Setting it, or either token option, chooses Connect
+                  for the call; an empty value is an error, not a way to switch Connect off.
+                - Never read from the environment. Give the variable a literal value - a template
+                  in a variable that feeds a lookup option may not be rendered; pass a templated
+                  value as a lookup argument instead.
+            type: str
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_host
+        connect_token:
+            description:
+                - 1Password Connect token, mutually exclusive with C(connect_token_file).
+                - Supply the variable from a source that is not logged, such as a vaulted variable
+                  or a task with C(no_log=true).
+            type: str
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_token
+        connect_token_file:
+            description:
+                - Path to a file holding only the Connect token; surrounding whitespace is stripped.
+                - Mutually exclusive with C(connect_token).
+            type: str
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_token_file
+        connect_disabled:
+            description:
+                - Switch Connect off for this run and use the service account instead. The lookup
+                  warns that it did.
+                - Fails when C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN) is exported, because the
+                  C(op) CLI would then still read through Connect.
+            type: bool
+            default: false
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_disabled
         cache_file:
             description:
                 - Path to the JSON cache file.
@@ -54,6 +93,8 @@ DOCUMENTATION = """
                   credentials where absence is a supported state rather than a failure.
                 - A miss is cached either way, so an absent item costs at most ONE
                   1Password call ever rather than one per run.
+                - Under Connect, C(empty) covers only a read that returns no value. A read that
+                  Connect fails or refuses is an error whatever this option says, and is not cached.
                 - NOT named C(errors) - Ansible RESERVES that kwarg for lookup()/query()
                   themselves and strips it before the plugin ever sees it, so an option by
                   that name silently keeps its default forever.
@@ -70,6 +111,10 @@ DOCUMENTATION = """
             default: false
             type: bool
     notes:
+        - This lookup chooses Connect only by its C(connect_*) options and never reads
+          C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN). The C(op) CLI does read them, so do not export
+          them - a call without C(connect_*) options would then go through Connect, as it always
+          has, and be cached as a service-account read.
         - Drop-in replacement for C(community.general.onepassword) with identical parameters.
         - The cache file holds plaintext secrets and must never be committed.
         - Where the cache lives depends on how Ansible was started (see C(cache_file)). Run every
@@ -82,6 +127,13 @@ EXAMPLES = """
 - name: Read a service password (cached after the first call)
   ansible.builtin.debug:
     msg: "{{ lookup('richard_lynch.common.onepassword_cached', 'service/example-app/db-password', field='password', vault=onepassword_vault) }}"
+  no_log: true
+
+- name: Read through Connect using a token file
+  ansible.builtin.debug:
+    msg: >-
+      {{ lookup('richard_lynch.common.onepassword_cached', 'example-item', vault='Example-Vault',
+                connect_host='https://connect.example.com', connect_token_file='/path/to/connect-token') }}
   no_log: true
 """
 
@@ -128,6 +180,52 @@ class LookupModule(LookupBase):
         missing = self.get_option("missing") or "fail"
         refresh = bool(self.get_option("refresh"))
 
+        connect_host = self.get_option("connect_host")
+        connect_token = self.get_option("connect_token")
+        connect_token_file = self.get_option("connect_token_file")
+        # Chosen by a setting being GIVEN, not by it being truthy: an empty host or token is a
+        # broken Connect configuration and must fail, never read by the service account.
+        connect = any(
+            setting is not None for setting in (connect_host, connect_token, connect_token_file)
+        )
+        if self.get_option("connect_disabled"):
+            # Only the presence of the variables is checked, never their values: upstream and the
+            # op CLI would read through Connect from them whatever this lookup passes, so the
+            # switch would not do what it says.
+            exported = [name for name in ("OP_CONNECT_HOST", "OP_CONNECT_TOKEN") if name in os.environ]
+            if exported:
+                raise AnsibleError(
+                    "1Password Connect is switched off for this run, but "
+                    f"{' and '.join(exported)} is exported and would still send reads through "
+                    "Connect; unset it"
+                )
+            if connect:
+                display.warning(
+                    "onepassword_cached: Connect is switched off for this run; reads use the service account"
+                )
+            connect = False
+        if connect:
+            if not connect_host:
+                raise AnsibleError("1Password Connect requires connect_host")
+            if connect_token is not None:
+                connect_token = str(connect_token).strip()
+            if connect_token is not None and connect_token_file is not None:
+                raise AnsibleError("1Password Connect requires only one of connect_token and connect_token_file")
+            if connect_token_file is not None:
+                try:
+                    # errors="replace": a decoding error would carry the file's bytes, which
+                    # are the token, in the exception chained to the one raised here.
+                    with open(connect_token_file, "r", errors="replace") as f:
+                        connect_token = f.read().strip()
+                except OSError:
+                    raise AnsibleError("1Password Connect token file is unreadable") from None
+                if not connect_token:
+                    raise AnsibleError("1Password Connect token file is empty")
+            if not connect_token:
+                raise AnsibleError("1Password Connect requires a token or token file")
+            if not vault:
+                raise AnsibleError("1Password Connect needs a vault on every call")
+
         cache_file = resolve_cache_path(cache_file_name, variables)
 
         # Load cache from disk on first access
@@ -140,15 +238,17 @@ class LookupModule(LookupBase):
             except (json.JSONDecodeError, IOError):
                 CACHE = {}
 
+        route_cache = CACHE.setdefault("connect", {}) if connect else CACHE
+
         results = []
         cache_dirty = False
 
         for term in terms:
             cache_key = f"{vault or '_default'}:{term}:{field}:{section or ''}"
 
-            if cache_key in CACHE and not refresh:
+            if cache_key in route_cache and not refresh:
                 display.vvv(f"onepassword_cached: cache hit for {term}")
-                results.append(CACHE[cache_key])
+                results.append(route_cache[cache_key])
             else:
                 display.vvv(f"onepassword_cached: cache miss for {term}, fetching from 1Password")
                 # Build kwargs for the upstream lookup
@@ -157,7 +257,12 @@ class LookupModule(LookupBase):
                     upstream_kwargs["vault"] = vault
                 if section:
                     upstream_kwargs["section"] = section
+                if connect:
+                    upstream_kwargs["connect_host"] = connect_host
+                    upstream_kwargs["connect_token"] = connect_token
 
+                failure = None
+                absent = False
                 try:
                     from ansible.plugins.loader import lookup_loader
 
@@ -178,21 +283,37 @@ class LookupModule(LookupBase):
                     # rather than here where the cause is legible. Check the ELEMENT, not the list.
                     if value and value[0] is not None:
                         result = value[0]
+                        if connect and isinstance(result, str) and connect_token in result:
+                            raise AnsibleError("Connect returned a value containing its token")
+                    elif connect:
+                        absent = True
                     else:
                         raise AnsibleError(f"No value returned for {term}")
                 except Exception as e:
-                    if missing != "empty":
+                    if not connect and missing != "empty":
                         raise AnsibleError(f"Failed to fetch '{term}' from 1Password: {e}")
+                    failure = str(e).replace(connect_token, "[REDACTED]") if connect else str(e)
+                if connect and failure is not None:
+                    # A read Connect failed or refused is an error whatever `missing` says: an
+                    # outage must not become an empty credential. Raised outside the except block,
+                    # so the upstream exception, whose text may hold the token, is not chained.
+                    raise AnsibleError(f"Failed to fetch '{term}' from 1Password Connect: {failure}")
+                if absent:
+                    failure = f"No value returned for {term}"
+                    if missing != "empty":
+                        raise AnsibleError(f"Failed to fetch '{term}' from 1Password Connect: {failure}")
+                if failure is not None:
                     # Cache the miss as well as the hit. Without this an absent optional item
                     # costs a 1Password call on EVERY run, which is the exact cost this plugin
                     # exists to avoid.
                     display.warning(
-                        f"onepassword_cached: '{term}' unavailable, returning empty "
-                        f"(missing=empty): {e}"
+                        f"onepassword_cached: '{term}' unavailable"
+                        f"{' from 1Password Connect' if connect else ''}, returning empty "
+                        f"(missing=empty): {failure}"
                     )
                     result = ""
 
-                CACHE[cache_key] = result
+                route_cache[cache_key] = result
                 cache_dirty = True
                 results.append(result)
 
