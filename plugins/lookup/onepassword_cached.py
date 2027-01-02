@@ -27,6 +27,36 @@ DOCUMENTATION = """
         section:
             description: Item section containing the field.
             type: str
+        connect_host:
+            description: 1Password Connect server URL.
+            type: str
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_host
+        connect_token:
+            description:
+                - 1Password Connect token, mutually exclusive with C(connect_token_file).
+                - Supply the variable from a source that is not logged, such as a vaulted variable
+                  or a task with C(no_log=true).
+            type: str
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_token
+        connect_token_file:
+            description:
+                - Path to a file holding only the Connect token; surrounding whitespace is stripped.
+                - Mutually exclusive with C(connect_token).
+            type: str
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_token_file
+        connect_disabled:
+            description: Switch Connect off for this run and use the service account instead.
+            type: bool
+            default: false
+            version_added: "1.4.0"
+            vars:
+                - name: onepassword_connect_disabled
         cache_file:
             description:
                 - Path to the JSON cache file.
@@ -83,6 +113,11 @@ EXAMPLES = """
   ansible.builtin.debug:
     msg: "{{ lookup('richard_lynch.common.onepassword_cached', 'service/example-app/db-password', field='password', vault=onepassword_vault) }}"
   no_log: true
+
+- name: Read through Connect using a token file
+  ansible.builtin.debug:
+    msg: "{{ lookup('richard_lynch.common.onepassword_cached', 'example-item', vault='Example-Vault', connect_host='https://connect.example.com', connect_token_file='/path/to/connect-token') }}"
+  no_log: true
 """
 
 import json
@@ -128,6 +163,33 @@ class LookupModule(LookupBase):
         missing = self.get_option("missing") or "fail"
         refresh = bool(self.get_option("refresh"))
 
+        connect_host = self.get_option("connect_host")
+        connect_token = self.get_option("connect_token")
+        connect_token_file = self.get_option("connect_token_file")
+        connect = bool(connect_host or connect_token or connect_token_file)
+        if connect and self.get_option("connect_disabled"):
+            display.warning(
+                "onepassword_cached: Connect is switched off for this run; reads use the service account"
+            )
+            connect = False
+        if connect:
+            if not connect_host:
+                raise AnsibleError("1Password Connect requires connect_host")
+            if connect_token and connect_token_file:
+                raise AnsibleError("1Password Connect requires only one of connect_token and connect_token_file")
+            if connect_token_file:
+                try:
+                    with open(connect_token_file, "r") as f:
+                        connect_token = f.read().strip()
+                except (OSError, UnicodeError):
+                    raise AnsibleError("1Password Connect token file is unreadable") from None
+                if not connect_token:
+                    raise AnsibleError("1Password Connect token file is empty")
+            if not connect_token:
+                raise AnsibleError("1Password Connect requires a token or token file")
+            if not vault:
+                raise AnsibleError("1Password Connect needs a vault on every call")
+
         cache_file = resolve_cache_path(cache_file_name, variables)
 
         # Load cache from disk on first access
@@ -140,15 +202,17 @@ class LookupModule(LookupBase):
             except (json.JSONDecodeError, IOError):
                 CACHE = {}
 
+        route_cache = CACHE.setdefault("connect", {}) if connect else CACHE
+
         results = []
         cache_dirty = False
 
         for term in terms:
             cache_key = f"{vault or '_default'}:{term}:{field}:{section or ''}"
 
-            if cache_key in CACHE and not refresh:
+            if cache_key in route_cache and not refresh:
                 display.vvv(f"onepassword_cached: cache hit for {term}")
-                results.append(CACHE[cache_key])
+                results.append(route_cache[cache_key])
             else:
                 display.vvv(f"onepassword_cached: cache miss for {term}, fetching from 1Password")
                 # Build kwargs for the upstream lookup
@@ -157,6 +221,9 @@ class LookupModule(LookupBase):
                     upstream_kwargs["vault"] = vault
                 if section:
                     upstream_kwargs["section"] = section
+                if connect:
+                    upstream_kwargs["connect_host"] = connect_host
+                    upstream_kwargs["connect_token"] = connect_token
 
                 try:
                     from ansible.plugins.loader import lookup_loader
@@ -178,21 +245,26 @@ class LookupModule(LookupBase):
                     # rather than here where the cause is legible. Check the ELEMENT, not the list.
                     if value and value[0] is not None:
                         result = value[0]
+                        if connect and isinstance(result, str) and connect_token in result:
+                            raise AnsibleError("Connect returned a value containing its token")
                     else:
                         raise AnsibleError(f"No value returned for {term}")
                 except Exception as e:
+                    error = str(e).replace(connect_token, "[REDACTED]") if connect else str(e)
+                    source = "1Password Connect" if connect else "1Password"
                     if missing != "empty":
-                        raise AnsibleError(f"Failed to fetch '{term}' from 1Password: {e}")
+                        raise AnsibleError(f"Failed to fetch '{term}' from {source}: {error}") from None
                     # Cache the miss as well as the hit. Without this an absent optional item
                     # costs a 1Password call on EVERY run, which is the exact cost this plugin
                     # exists to avoid.
                     display.warning(
-                        f"onepassword_cached: '{term}' unavailable, returning empty "
-                        f"(missing=empty): {e}"
+                        f"onepassword_cached: '{term}' unavailable"
+                        f"{' from 1Password Connect' if connect else ''}, returning empty "
+                        f"(missing=empty): {error}"
                     )
                     result = ""
 
-                CACHE[cache_key] = result
+                route_cache[cache_key] = result
                 cache_dirty = True
                 results.append(result)
 
