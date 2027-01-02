@@ -11,6 +11,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] — 2027-01-02
+
 ### Added
 
 - `onepassword_cached` can read through 1Password Connect per call, with a separate cache and an
