@@ -130,9 +130,14 @@ def loaded(tmp_path, monkeypatch):
     constants.config.initialize_plugin_configuration_definitions("lookup", name, options)
     module = opc.LookupModule()
     module._load_name = name
+    calls = []
+    failures = []
 
     class Upstream:
         def run(self, _terms, **_kwargs):
+            calls.append(_kwargs)
+            if failures:
+                raise failures[0]
             return ["fetched"]
 
     monkeypatch.setattr(lookup_loader, "get", lambda *_a, **_k: Upstream())
@@ -141,8 +146,14 @@ def loaded(tmp_path, monkeypatch):
     variables = {"ansible_config_file": str(project / "ansible.cfg")}
 
     def read(**kwargs):
-        return module.run([TERM], variables=variables, vault=VAULT, field=FIELD, **kwargs)
+        call_variables = kwargs.pop("variables", variables)
+        kwargs.setdefault("vault", VAULT)
+        kwargs.setdefault("field", FIELD)
+        return module.run([TERM], variables=call_variables, **kwargs)
 
+    read.calls = calls
+    read.failures = failures
+    read.variables = variables
     return read
 
 
@@ -183,3 +194,110 @@ def test_the_cache_is_only_readable_by_its_owner(tmp_path, monkeypatch, loaded, 
     finally:
         os.umask(old)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_connect_options_and_variables_choose_route_and_fail_closed(tmp_path, loaded, monkeypatch):
+    from ansible.errors import AnsibleError
+
+    host, token = "https://connect.example.com", "fake-connect-token-value"
+    token_file = tmp_path / "token"
+    token_file.write_text(f"  {token}\n")
+    monkeypatch.setenv("OP_CONNECT_HOST", host)
+    monkeypatch.setenv("OP_CONNECT_TOKEN", token)
+    assert loaded() == ["fetched"]
+    assert loaded.calls[-1] == {"variables": loaded.variables, "field": FIELD, "vault": VAULT}
+    for options in (
+        {"connect_host": host, "connect_token": token},
+        {"connect_host": host, "connect_token_file": str(token_file)},
+        {"variables": {**loaded.variables, "onepassword_connect_host": host,
+                       "onepassword_connect_token": token}},
+        {"variables": {**loaded.variables, "onepassword_connect_host": host,
+                       "onepassword_connect_token_file": str(token_file)}},
+    ):
+        assert loaded(refresh=True, **options) == ["fetched"]
+        assert loaded.calls[-1]["connect_host"] == host
+        assert loaded.calls[-1]["connect_token"] == token
+    empty = tmp_path / "empty"
+    empty.write_text("  \n")
+    for options in (
+        {"connect_host": host},
+        {"connect_token": token},
+        {"connect_host": host, "connect_token": token, "connect_token_file": str(token_file)},
+        {"connect_host": host, "connect_token_file": str(empty)},
+        {"connect_host": host, "connect_token_file": str(tmp_path / "absent")},
+    ):
+        count = len(loaded.calls)
+        with pytest.raises(AnsibleError, match="Connect"):
+            loaded(**options)
+        assert len(loaded.calls) == count
+
+
+def test_connect_failure_and_missing_empty_never_fall_back(loaded, monkeypatch):
+    from ansible.errors import AnsibleError
+
+    warnings = []
+    monkeypatch.setattr(opc.display, "warning", warnings.append)
+    loaded.failures.append(RuntimeError("refused"))
+    options = {"connect_host": "https://connect.example.com", "connect_token": "fake-token"}
+    with pytest.raises(AnsibleError, match="Connect.*refused"):
+        loaded(**options)
+    assert len(loaded.calls) == 1
+    assert loaded(missing="empty", **options) == [""]
+    assert "Connect" in warnings[-1]
+    assert loaded(missing="empty", **options) == [""]
+    assert len(loaded.calls) == 2
+
+
+def test_connect_disabled_switches_to_service_account(loaded, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(opc.display, "warning", warnings.append)
+    variables = {**loaded.variables, "onepassword_connect_host": "https://connect.example.com",
+                 "onepassword_connect_token": "fake-token", "onepassword_connect_disabled": True}
+    assert loaded(variables=variables) == ["fetched"]
+    assert "connect_host" not in loaded.calls[-1]
+    assert "connect_token" not in loaded.calls[-1]
+    assert "Connect" in warnings[-1] and "service account" in warnings[-1]
+    assert "fake-token" not in warnings[-1] and "example.com" not in warnings[-1]
+
+
+def test_connect_and_service_account_cache_are_separate(tmp_path, loaded):
+    options = {"connect_host": "https://connect.example.com", "connect_token": "fake-token"}
+    assert loaded() == ["fetched"]
+    assert loaded(**options) == ["fetched"]
+    assert len(loaded.calls) == 2
+    cache = tmp_path / "project" / opc.DEFAULT_CACHE_FILE
+    assert json.loads(cache.read_text()) == {KEY: "fetched", "connect": {KEY: "fetched"}}
+    opc.CACHE = {}
+    assert loaded() == ["fetched"]
+    assert loaded(**options) == ["fetched"]
+    assert len(loaded.calls) == 2
+    assert loaded(refresh=True, **options) == ["fetched"]
+    assert loaded(refresh=True) == ["fetched"]
+    assert len(loaded.calls) == 4
+
+
+def test_connect_requires_vault_before_upstream(loaded):
+    from ansible.errors import AnsibleError
+
+    with pytest.raises(AnsibleError, match="Connect.*vault"):
+        loaded(vault=None, connect_host="https://connect.example.com", connect_token="fake-token")
+    assert not loaded.calls
+
+
+def test_connect_token_is_redacted_from_output_errors_and_cache(tmp_path, loaded, monkeypatch):
+    from ansible.errors import AnsibleError
+
+    token = "fake-connect-token-value"
+    output = []
+    monkeypatch.setattr(opc.display, "vvv", output.append)
+    monkeypatch.setattr(opc.display, "warning", output.append)
+    options = {"connect_host": "https://connect.example.com", "connect_token": token}
+    loaded.failures.append(RuntimeError(f"refused {token}"))
+    with pytest.raises(AnsibleError) as exc:
+        loaded(**options)
+    assert token not in str(exc.value)
+    assert loaded(missing="empty", **options) == [""]
+    loaded.failures.clear()
+    assert loaded(refresh=True, **options) == ["fetched"]
+    assert all(token not in line for line in output)
+    assert token.encode() not in (tmp_path / "project" / opc.DEFAULT_CACHE_FILE).read_bytes()
