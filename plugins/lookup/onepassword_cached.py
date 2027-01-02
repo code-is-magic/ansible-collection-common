@@ -59,8 +59,8 @@ DOCUMENTATION = """
             description:
                 - Switch Connect off for this run and use the service account instead. The lookup
                   warns that it did.
-                - Fails when C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN) is exported, because the
-                  C(op) CLI would then still read through Connect.
+                - Like every read by the service account, it fails when C(OP_CONNECT_HOST) or
+                  C(OP_CONNECT_TOKEN) is exported (see the notes).
             type: bool
             default: false
             version_added: "1.4.0"
@@ -93,6 +93,8 @@ DOCUMENTATION = """
                   credentials where absence is a supported state rather than a failure.
                 - A miss is cached either way, so an absent item costs at most ONE
                   1Password call ever rather than one per run.
+                - Under Connect, C(empty) covers only a read that returns no value. A read that
+                  Connect fails or refuses is an error whatever this option says, and is not cached.
                 - NOT named C(errors) - Ansible RESERVES that kwarg for lookup()/query()
                   themselves and strips it before the plugin ever sees it, so an option by
                   that name silently keeps its default forever.
@@ -109,6 +111,9 @@ DOCUMENTATION = """
             default: false
             type: bool
     notes:
+        - Connect is chosen only by the C(connect_*) options. A read by the service account fails
+          when C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN) is exported, because the C(op) CLI would
+          read through Connect from them and the result would be cached as the service account's.
         - Drop-in replacement for C(community.general.onepassword) with identical parameters.
         - The cache file holds plaintext secrets and must never be committed.
         - Where the cache lives depends on how Ansible was started (see C(cache_file)). Run every
@@ -183,19 +188,21 @@ class LookupModule(LookupBase):
             setting is not None for setting in (connect_host, connect_token, connect_token_file)
         )
         if connect and self.get_option("connect_disabled"):
-            # Only the presence of the variables is checked, never their values: upstream and the
-            # op CLI would read through Connect from them whatever this lookup passes.
-            exported = [name for name in ("OP_CONNECT_HOST", "OP_CONNECT_TOKEN") if name in os.environ]
-            if exported:
-                raise AnsibleError(
-                    "1Password Connect is switched off for this run, but "
-                    f"{' and '.join(exported)} is exported and would still send reads through "
-                    "Connect; unset it"
-                )
             display.warning(
                 "onepassword_cached: Connect is switched off for this run; reads use the service account"
             )
             connect = False
+        if not connect:
+            # Only the presence of the variables is checked, never their values: upstream and the
+            # op CLI would read through Connect from them whatever this lookup passes, and the
+            # value would be cached as the service account's.
+            exported = [name for name in ("OP_CONNECT_HOST", "OP_CONNECT_TOKEN") if name in os.environ]
+            if exported:
+                raise AnsibleError(
+                    "onepassword_cached reads by the service account here, but "
+                    f"{' and '.join(exported)} is exported and would send the read through 1Password "
+                    "Connect; unset it, or choose Connect with the connect_* options"
+                )
         if connect:
             if not connect_host:
                 raise AnsibleError("1Password Connect requires connect_host")
@@ -252,6 +259,7 @@ class LookupModule(LookupBase):
                     upstream_kwargs["connect_token"] = connect_token
 
                 failure = None
+                absent = False
                 try:
                     from ansible.plugins.loader import lookup_loader
 
@@ -274,17 +282,24 @@ class LookupModule(LookupBase):
                         result = value[0]
                         if connect and isinstance(result, str) and connect_token in result:
                             raise AnsibleError("Connect returned a value containing its token")
+                    elif connect:
+                        absent = True
                     else:
                         raise AnsibleError(f"No value returned for {term}")
                 except Exception as e:
                     if not connect and missing != "empty":
                         raise AnsibleError(f"Failed to fetch '{term}' from 1Password: {e}")
                     failure = str(e).replace(connect_token, "[REDACTED]") if connect else str(e)
-                if failure is not None:
+                if connect and failure is not None:
+                    # A read Connect failed or refused is an error whatever `missing` says: an
+                    # outage must not become an empty credential. Raised outside the except block,
+                    # so the upstream exception, whose text may hold the token, is not chained.
+                    raise AnsibleError(f"Failed to fetch '{term}' from 1Password Connect: {failure}")
+                if absent:
+                    failure = f"No value returned for {term}"
                     if missing != "empty":
-                        # Raised outside the except block, so the upstream exception, whose text
-                        # may hold the token, is not chained to this one.
                         raise AnsibleError(f"Failed to fetch '{term}' from 1Password Connect: {failure}")
+                if failure is not None:
                     # Cache the miss as well as the hit. Without this an absent optional item
                     # costs a 1Password call on EVERY run, which is the exact cost this plugin
                     # exists to avoid.

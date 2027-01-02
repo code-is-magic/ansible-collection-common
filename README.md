@@ -81,14 +81,15 @@ Set `onepassword_connect_host` and either `onepassword_connect_token_file` (a fi
 only the token) or `onepassword_connect_token` to choose Connect. Supply the token variable from
 a source that is not logged, such as an encrypted variable or a task with `no_log: true`. These
 settings can also be lookup arguments and are never read from the environment. Every Connect read
-requires a `vault`. A failed read is an error by default and never falls back to the service account;
-`missing=empty` returns an empty string as it does for service-account reads.
+requires a `vault`. A read that Connect fails or refuses is always an error and never falls back to the service
+account; `missing=empty` returns an empty string only for a read that returns no value.
 A setting that is given but empty is an error too, not a way to switch Connect off. Give the
 variables literal values: a template inside a variable that feeds a lookup option may not be
 rendered, so pass a templated value as a lookup argument instead.
 Use `-e onepassword_connect_disabled=true` to switch this run back to the service account; the
-lookup warns when it does so, and fails if `OP_CONNECT_HOST` or `OP_CONNECT_TOKEN` is exported,
-because the `op` CLI would then still read through Connect. The cache keeps Connect and
+lookup warns when it does so. A read by the service account, switched back or not, fails if
+`OP_CONNECT_HOST` or `OP_CONNECT_TOKEN` is exported, because the `op` CLI would then read through
+Connect. The cache keeps Connect and
 service-account reads apart.
 
 A module in another collection builds on the base like this:

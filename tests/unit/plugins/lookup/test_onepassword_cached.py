@@ -125,6 +125,8 @@ def loaded(tmp_path, monkeypatch):
 
     monkeypatch.setattr(opc, "CACHE", {})
     monkeypatch.delenv(ENV_VAR, raising=False)
+    monkeypatch.delenv("OP_CONNECT_HOST", raising=False)
+    monkeypatch.delenv("OP_CONNECT_TOKEN", raising=False)
     name = "richard_lynch.common.onepassword_cached"
     options = yaml.safe_load(opc.DOCUMENTATION)["options"]
     constants.config.initialize_plugin_configuration_definitions("lookup", name, options)
@@ -204,10 +206,15 @@ def test_connect_options_and_variables_choose_route_and_fail_closed(tmp_path, lo
     host, token = "https://connect.example.com", "fake-connect-token-value"
     token_file = tmp_path / "token"
     token_file.write_text(f"  {token}\n")
+    assert loaded() == ["fetched"]
+    assert loaded.calls == [{"variables": loaded.variables, "field": FIELD, "vault": VAULT}]
+    # Exported settings never choose Connect: a service-account read refuses to run with them
+    # (upstream would follow them), and explicit settings still win below.
     monkeypatch.setenv("OP_CONNECT_HOST", host)
     monkeypatch.setenv("OP_CONNECT_TOKEN", token)
-    assert loaded() == ["fetched"]
-    assert loaded.calls[-1] == {"variables": loaded.variables, "field": FIELD, "vault": VAULT}
+    with pytest.raises(AnsibleError, match="OP_CONNECT_HOST and OP_CONNECT_TOKEN"):
+        loaded()
+    assert len(loaded.calls) == 1
     for options in (
         {"connect_host": host, "connect_token": token},
         {"connect_host": host, "connect_token_file": str(token_file)},
@@ -246,10 +253,19 @@ def test_connect_failure_and_missing_empty_never_fall_back(loaded, monkeypatch):
     with pytest.raises(AnsibleError, match="Connect.*refused"):
         loaded(**options)
     assert len(loaded.calls) == 1
+    # A refused read fails under missing=empty too, and is not cached as a miss.
+    with pytest.raises(AnsibleError, match="Connect.*refused"):
+        loaded(missing="empty", **options)
+    assert len(loaded.calls) == 2 and not warnings
+    # Only a read that returns no value is a miss.
+    loaded.failures.clear()
+    loaded.values[0] = None
+    with pytest.raises(AnsibleError, match="Connect.*No value"):
+        loaded(**options)
     assert loaded(missing="empty", **options) == [""]
     assert "Connect" in warnings[-1]
     assert loaded(missing="empty", **options) == [""]
-    assert len(loaded.calls) == 2
+    assert len(loaded.calls) == 4
 
 
 def test_connect_disabled_switches_to_service_account(loaded, monkeypatch):
@@ -268,7 +284,7 @@ def test_connect_disabled_switches_to_service_account(loaded, monkeypatch):
     assert "fake-token" not in warnings[-1] and "example.com" not in warnings[-1]
     # Upstream and the op CLI would still read through Connect from these, so the switch fails.
     monkeypatch.setenv("OP_CONNECT_HOST", "https://connect.example.com")
-    with pytest.raises(AnsibleError, match="switched off.*OP_CONNECT_HOST"):
+    with pytest.raises(AnsibleError, match="OP_CONNECT_HOST"):
         loaded(variables=variables, refresh=True)
     assert len(loaded.calls) == 1
 
@@ -312,8 +328,9 @@ def test_connect_token_is_redacted_from_output_errors_and_cache(tmp_path, loaded
         loaded(**options)
     assert token not in str(exc.value)
     assert exc.value.__cause__ is None and exc.value.__context__ is None
-    assert loaded(missing="empty", **options) == [""]
     loaded.failures.clear()
+    loaded.values[0] = None
+    assert loaded(missing="empty", **options) == [""]
     loaded.values[0] = f"echo {token}"
     with pytest.raises(AnsibleError) as exc:
         loaded(refresh=True, **options)
