@@ -83,8 +83,13 @@ a source that is not logged, such as an encrypted variable or a task with `no_lo
 settings can also be lookup arguments and are never read from the environment. Every Connect read
 requires a `vault`. A failed read is an error by default and never falls back to the service account;
 `missing=empty` returns an empty string as it does for service-account reads.
+A setting that is given but empty is an error too, not a way to switch Connect off. Give the
+variables literal values: a template inside a variable that feeds a lookup option may not be
+rendered, so pass a templated value as a lookup argument instead.
 Use `-e onepassword_connect_disabled=true` to switch this run back to the service account; the
-lookup warns when it does so. The cache keeps Connect and service-account reads apart.
+lookup warns when it does so, and fails if `OP_CONNECT_HOST` or `OP_CONNECT_TOKEN` is exported,
+because the `op` CLI would then still read through Connect. The cache keeps Connect and
+service-account reads apart.
 
 A module in another collection builds on the base like this:
 

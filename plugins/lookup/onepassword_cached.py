@@ -28,7 +28,12 @@ DOCUMENTATION = """
             description: Item section containing the field.
             type: str
         connect_host:
-            description: 1Password Connect server URL.
+            description:
+                - 1Password Connect server URL. Setting it, or either token option, chooses Connect
+                  for the call; an empty value is an error, not a way to switch Connect off.
+                - Never read from the environment. Give the variable a literal value - a template
+                  in a variable that feeds a lookup option may not be rendered; pass a templated
+                  value as a lookup argument instead.
             type: str
             version_added: "1.4.0"
             vars:
@@ -51,7 +56,11 @@ DOCUMENTATION = """
             vars:
                 - name: onepassword_connect_token_file
         connect_disabled:
-            description: Switch Connect off for this run and use the service account instead.
+            description:
+                - Switch Connect off for this run and use the service account instead. The lookup
+                  warns that it did.
+                - Fails when C(OP_CONNECT_HOST) or C(OP_CONNECT_TOKEN) is exported, because the
+                  C(op) CLI would then still read through Connect.
             type: bool
             default: false
             version_added: "1.4.0"
@@ -116,7 +125,9 @@ EXAMPLES = """
 
 - name: Read through Connect using a token file
   ansible.builtin.debug:
-    msg: "{{ lookup('richard_lynch.common.onepassword_cached', 'example-item', vault='Example-Vault', connect_host='https://connect.example.com', connect_token_file='/path/to/connect-token') }}"
+    msg: >-
+      {{ lookup('richard_lynch.common.onepassword_cached', 'example-item', vault='Example-Vault',
+                connect_host='https://connect.example.com', connect_token_file='/path/to/connect-token') }}
   no_log: true
 """
 
@@ -166,8 +177,21 @@ class LookupModule(LookupBase):
         connect_host = self.get_option("connect_host")
         connect_token = self.get_option("connect_token")
         connect_token_file = self.get_option("connect_token_file")
-        connect = bool(connect_host or connect_token or connect_token_file)
+        # Chosen by a setting being GIVEN, not by it being truthy: an empty host or token is a
+        # broken Connect configuration and must fail, never read by the service account.
+        connect = any(
+            setting is not None for setting in (connect_host, connect_token, connect_token_file)
+        )
         if connect and self.get_option("connect_disabled"):
+            # Only the presence of the variables is checked, never their values: upstream and the
+            # op CLI would read through Connect from them whatever this lookup passes.
+            exported = [name for name in ("OP_CONNECT_HOST", "OP_CONNECT_TOKEN") if name in os.environ]
+            if exported:
+                raise AnsibleError(
+                    "1Password Connect is switched off for this run, but "
+                    f"{' and '.join(exported)} is exported and would still send reads through "
+                    "Connect; unset it"
+                )
             display.warning(
                 "onepassword_cached: Connect is switched off for this run; reads use the service account"
             )
@@ -175,9 +199,11 @@ class LookupModule(LookupBase):
         if connect:
             if not connect_host:
                 raise AnsibleError("1Password Connect requires connect_host")
-            if connect_token and connect_token_file:
+            if connect_token is not None:
+                connect_token = str(connect_token).strip()
+            if connect_token is not None and connect_token_file is not None:
                 raise AnsibleError("1Password Connect requires only one of connect_token and connect_token_file")
-            if connect_token_file:
+            if connect_token_file is not None:
                 try:
                     with open(connect_token_file, "r") as f:
                         connect_token = f.read().strip()
@@ -225,6 +251,7 @@ class LookupModule(LookupBase):
                     upstream_kwargs["connect_host"] = connect_host
                     upstream_kwargs["connect_token"] = connect_token
 
+                failure = None
                 try:
                     from ansible.plugins.loader import lookup_loader
 
@@ -250,17 +277,21 @@ class LookupModule(LookupBase):
                     else:
                         raise AnsibleError(f"No value returned for {term}")
                 except Exception as e:
-                    error = str(e).replace(connect_token, "[REDACTED]") if connect else str(e)
-                    source = "1Password Connect" if connect else "1Password"
+                    if not connect and missing != "empty":
+                        raise AnsibleError(f"Failed to fetch '{term}' from 1Password: {e}")
+                    failure = str(e).replace(connect_token, "[REDACTED]") if connect else str(e)
+                if failure is not None:
                     if missing != "empty":
-                        raise AnsibleError(f"Failed to fetch '{term}' from {source}: {error}") from None
+                        # Raised outside the except block, so the upstream exception, whose text
+                        # may hold the token, is not chained to this one.
+                        raise AnsibleError(f"Failed to fetch '{term}' from 1Password Connect: {failure}")
                     # Cache the miss as well as the hit. Without this an absent optional item
                     # costs a 1Password call on EVERY run, which is the exact cost this plugin
                     # exists to avoid.
                     display.warning(
                         f"onepassword_cached: '{term}' unavailable"
                         f"{' from 1Password Connect' if connect else ''}, returning empty "
-                        f"(missing=empty): {error}"
+                        f"(missing=empty): {failure}"
                     )
                     result = ""
 

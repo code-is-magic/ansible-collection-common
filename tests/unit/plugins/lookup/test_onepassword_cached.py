@@ -132,13 +132,14 @@ def loaded(tmp_path, monkeypatch):
     module._load_name = name
     calls = []
     failures = []
+    values = ["fetched"]
 
     class Upstream:
         def run(self, _terms, **_kwargs):
             calls.append(_kwargs)
             if failures:
                 raise failures[0]
-            return ["fetched"]
+            return [values[0]]
 
     monkeypatch.setattr(lookup_loader, "get", lambda *_a, **_k: Upstream())
     project = tmp_path / "project"
@@ -153,6 +154,7 @@ def loaded(tmp_path, monkeypatch):
 
     read.calls = calls
     read.failures = failures
+    read.values = values
     read.variables = variables
     return read
 
@@ -222,6 +224,8 @@ def test_connect_options_and_variables_choose_route_and_fail_closed(tmp_path, lo
     for options in (
         {"connect_host": host},
         {"connect_token": token},
+        {"connect_host": "", "connect_token": ""},
+        {"connect_host": host, "connect_token": " "},
         {"connect_host": host, "connect_token": token, "connect_token_file": str(token_file)},
         {"connect_host": host, "connect_token_file": str(empty)},
         {"connect_host": host, "connect_token_file": str(tmp_path / "absent")},
@@ -249,8 +253,12 @@ def test_connect_failure_and_missing_empty_never_fall_back(loaded, monkeypatch):
 
 
 def test_connect_disabled_switches_to_service_account(loaded, monkeypatch):
+    from ansible.errors import AnsibleError
+
     warnings = []
     monkeypatch.setattr(opc.display, "warning", warnings.append)
+    monkeypatch.delenv("OP_CONNECT_HOST", raising=False)
+    monkeypatch.delenv("OP_CONNECT_TOKEN", raising=False)
     variables = {**loaded.variables, "onepassword_connect_host": "https://connect.example.com",
                  "onepassword_connect_token": "fake-token", "onepassword_connect_disabled": True}
     assert loaded(variables=variables) == ["fetched"]
@@ -258,22 +266,29 @@ def test_connect_disabled_switches_to_service_account(loaded, monkeypatch):
     assert "connect_token" not in loaded.calls[-1]
     assert "Connect" in warnings[-1] and "service account" in warnings[-1]
     assert "fake-token" not in warnings[-1] and "example.com" not in warnings[-1]
+    # Upstream and the op CLI would still read through Connect from these, so the switch fails.
+    monkeypatch.setenv("OP_CONNECT_HOST", "https://connect.example.com")
+    with pytest.raises(AnsibleError, match="switched off.*OP_CONNECT_HOST"):
+        loaded(variables=variables, refresh=True)
+    assert len(loaded.calls) == 1
 
 
 def test_connect_and_service_account_cache_are_separate(tmp_path, loaded):
     options = {"connect_host": "https://connect.example.com", "connect_token": "fake-token"}
     assert loaded() == ["fetched"]
-    assert loaded(**options) == ["fetched"]
+    loaded.values[0] = "from-connect"
+    assert loaded(**options) == ["from-connect"]
     assert len(loaded.calls) == 2
     cache = tmp_path / "project" / opc.DEFAULT_CACHE_FILE
-    assert json.loads(cache.read_text()) == {KEY: "fetched", "connect": {KEY: "fetched"}}
+    assert json.loads(cache.read_text()) == {KEY: "fetched", "connect": {KEY: "from-connect"}}
     opc.CACHE = {}
     assert loaded() == ["fetched"]
-    assert loaded(**options) == ["fetched"]
+    assert loaded(**options) == ["from-connect"]
     assert len(loaded.calls) == 2
-    assert loaded(refresh=True, **options) == ["fetched"]
-    assert loaded(refresh=True) == ["fetched"]
-    assert len(loaded.calls) == 4
+    loaded.values[0] = "refreshed"
+    assert loaded(refresh=True, **options) == ["refreshed"]
+    assert loaded() == ["fetched"]
+    assert len(loaded.calls) == 3
 
 
 def test_connect_requires_vault_before_upstream(loaded):
@@ -296,8 +311,14 @@ def test_connect_token_is_redacted_from_output_errors_and_cache(tmp_path, loaded
     with pytest.raises(AnsibleError) as exc:
         loaded(**options)
     assert token not in str(exc.value)
+    assert exc.value.__cause__ is None and exc.value.__context__ is None
     assert loaded(missing="empty", **options) == [""]
     loaded.failures.clear()
+    loaded.values[0] = f"echo {token}"
+    with pytest.raises(AnsibleError) as exc:
+        loaded(refresh=True, **options)
+    assert token not in str(exc.value)
+    loaded.values[0] = "fetched"
     assert loaded(refresh=True, **options) == ["fetched"]
     assert all(token not in line for line in output)
     assert token.encode() not in (tmp_path / "project" / opc.DEFAULT_CACHE_FILE).read_bytes()
